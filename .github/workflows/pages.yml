@@ -1,0 +1,35 @@
+name: Put the site online
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: node tests/logic.mjs && node tests/crosscheck.mjs
+      # Marks each file with this version, so a phone never mixes old and new ones.
+      - run: sed -i -E "s#(src|href)=\"(app|logic|cloud|qrcode)\.js\"#\1=\"\2.js?v=${GITHUB_SHA::8}\"#; s#fonts/fonts\.css\"#fonts/fonts.css?v=${GITHUB_SHA::8}\"#" site/index.html
+      - uses: actions/configure-pages@v5
+        with:
+          enablement: true
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deployment
+        uses: actions/deploy-pages@v4
