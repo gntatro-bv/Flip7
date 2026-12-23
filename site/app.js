@@ -997,7 +997,7 @@ function onlineTop() {
 function shareTogs(at) {
   const s = settings(), t = (k, on, name, desc) => `<button class="trk" data-act="${k}" aria-pressed="${on}"><span class="sw" aria-hidden="true"></span><span><b>${name}</b><span class="note">${desc}</span></span></button>`;
   return `<div class="tracks">${t("seeall", s.seeAll, "Show them all-time stats", "When this is off, people who scan see tonight only. The TV screen always has both.")}
-  ${t("self", s.self, "Let them enter their own score", "They pick their name once, then send in their score each round. You still save the round, and you can change any score.")}</div>
+  ${t("self", s.self, "Let them enter their own score", "They pick their name once, then send in their score each round. You can still enter or change anyone's, and yours wins. You save the round.")}</div>
   ${(s.self || !s.seeAll) && S.cloud?.ver?.() === 1 ? `<div class="alert"><p style="margin:0 0 10px"><strong>One more step.</strong> ${s.self ? "Entering scores" : "Keeping all-time stats on the TV only"} needs the newest setup script. Copy it and run it in Supabase again, the same way as before. Your games stay.</p>${at ? `<button class="btn" data-act="qrsetup">Go to Setup</button>` : `<button class="btn" data-act="sqlcopy">Copy the script</button>`}</div>` : ""}`;
 }
 // A TV opened from a TV link tonight can be switched from here. Each press counts once, so its own buttons still work.

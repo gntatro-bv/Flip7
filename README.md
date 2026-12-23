@@ -28,7 +28,7 @@ There are two views, **Tonight** and **All time**, and it stays on one until you
 
 ## Letting people enter their own score
 
-Off until you switch it on, with the code or in Setup. Each person scans, picks their name once, and sends in their score each round from their own phone. Two phones can't enter for the same name. Scores land in your round marked "from their phone". You still save the round, you can change any score, and one you've put in yourself is never replaced.
+Off until you switch it on, with the code or in Setup. Each person scans, picks their name once, and sends in their score each round from their own phone. Two phones can't enter for the same name. Scores land in your round marked "from their phone". You can still enter or change anyone's score, whether or not they send one in, and one you've put in yourself is never replaced. You save the round.
 
 If you ran the setup script before this was added, the app asks you to copy it and run it once more. Your games stay.
 
