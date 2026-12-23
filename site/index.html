@@ -46,7 +46,8 @@ nav a[aria-current=page]{background:var(--bg);color:var(--ink)}
 .go{background:var(--teal-d);color:#fff;width:100%;font-size:18px;box-shadow:0 3px 0 #08505d}
 .go:disabled{background:light-dark(#cfc5a8,#24525c);color:light-dark(#6a6455,#9fb5b2);box-shadow:none;cursor:default}
 .btn{background:var(--card);border:2px solid var(--line)}
-.btn.red{background:var(--red-d);border-color:var(--red-d);color:#fff}
+.btn.red{background:var(--red-d);border-color:var(--red-d);color:#fff}.btn.red:disabled{background:none;border-color:var(--line);color:var(--soft);opacity:.7}
+.delf{display:grid;gap:8px;max-width:340px;margin:12px 0 4px;font-weight:600}.delf .row{margin:0}#net .delf{margin:0;flex:1 1 260px}#net .delf input{background:#fff;color:#1b2340;border-color:#1b2340}
 .btn.warn{border-color:var(--red);color:light-dark(#b3202a,#ff8a8f)}
 .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
 .lead{color:var(--soft)}
@@ -172,7 +173,7 @@ table.h2h{overflow:visible}
 body:has(.sheet) .toast{bottom:auto;top:calc(10px + env(safe-area-inset-top,0px))}
 .toast button{pointer-events:auto;min-height:44px;padding:0 14px;margin:-6px -8px -6px 0;border-radius:9px;background:var(--yellow);color:#1b2340;font-weight:700}
 #net:not(:empty){background:var(--yellow);color:#1b2340;padding:12px max(16px,4vw);display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
-#net p{margin:0;flex:1 1 240px;max-width:900px}#net .btn{background:#fff;color:#1b2340;border-color:#1b2340}
+#net p{margin:0;flex:1 1 240px;max-width:900px}#net .btn{background:#fff;color:#1b2340;border-color:#1b2340}#net .btn.red{background:var(--red-d);color:#fff}#net .btn:disabled{background:#fff;color:#1b2340;opacity:.45}
 .aft{font-weight:700;color:var(--ink);white-space:nowrap}
 .odd{background:light-dark(#fff4c2,#3a3510);border:2px solid var(--yellow);border-radius:10px;padding:8px 12px;margin:0 0 10px}
 .wait{padding:60px 0;text-align:center;color:var(--soft)}
@@ -291,6 +292,7 @@ a.btn{color:inherit;text-decoration:none}.lb.one{grid-template-columns:minmax(0,
 .steps3 li::before{content:counter(s);position:absolute;left:0;top:-2px;width:32px;height:32px;border-radius:9px;background:var(--yellow);color:#1b2340;font:400 20px/32px 'Lilita One',sans-serif;text-align:center}
 .steps3 span{color:var(--soft);font-size:15px}.steps3 .odd{color:var(--ink);margin:0}
 #qrb{margin-left:auto;width:48px;height:48px;border-radius:12px;background:#fff;color:#0b2f39;display:grid;place-items:center;flex:none}
+.tvrow{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 16px;font-weight:700}.btn+.tvrow,.row+.tvrow{margin:14px 0 8px}
 dialog .row+.tracks,.tracks+.row,.tracks+.alert{margin-top:16px}
 /* A phone on its side: the whole score sheet on one screen, nothing to scroll. */
 @media (max-height:500px) and (min-aspect-ratio:3/2){
@@ -341,7 +343,7 @@ dialog::backdrop{background:#0b1c22cc}
 .pod strong{font:800 30px/1 'Barlow Condensed',sans-serif;background:#0b2f39;border-radius:8px;padding:4px 10px}
 .pod a.plink{display:inline-flex;min-height:44px;align-items:end;justify-content:center}.pod a.plink::after{content:"";position:absolute;inset:0}
 @supports (color:color-mix(in srgb,red 50%,blue)){.lbar{background:color-mix(in srgb,var(--c) 42%,#0a2c35)}.pod div{background:linear-gradient(var(--c),color-mix(in srgb,var(--c) 55%,#0a2c35))}}
-.who{background:var(--card);border:2px solid var(--line);border-radius:16px;padding:14px 16px 16px;margin-bottom:16px}.who h2{margin:0 0 4px;font-size:26px}.who .row{margin-top:12px}.whob{margin-bottom:14px}
+.whoami{background:var(--card);border:2px solid var(--line);border-radius:16px;padding:14px 16px 16px;margin-bottom:16px}.whoami h2{margin:0 0 4px;font-size:26px}.whoami .row{margin-top:12px}.whob{margin-bottom:14px}
 .mebar{position:sticky;bottom:0;z-index:4;display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;background:var(--card);border:2px solid var(--line);border-bottom:0;border-radius:16px 16px 0 0;padding:12px 16px calc(12px + env(safe-area-inset-bottom,0px));margin-top:18px;box-shadow:0 -6px 20px #0003}
 .mebar p{margin:0;flex:1 1 150px}.mebar .go{flex:1 1 170px;width:auto;padding-left:10px;padding-right:10px}.mebar .note{display:block}.lk{text-decoration:underline;min-height:44px;padding:0 6px;font-weight:600}
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,130px),1fr));gap:8px;margin:12px 0}

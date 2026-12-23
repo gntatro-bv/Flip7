@@ -24,7 +24,7 @@ Free Supabase projects pause after about a week without use. Open the project in
 
 **From a computer.** Choose **Send a TV link**, open it in Chrome on the computer and cast that tab. The scorekeeper's phone stays free. The same link works in a TV's own browser, on a laptop plugged into the TV, or on a spare phone or tablet you cast.
 
-There are two views, **Tonight** and **All time**, and it stays on one until you change it, with the buttons at the top or the left and right arrow keys. It updates by itself, keeps the screen awake where the browser allows it, and shows a code for people to scan. Like the codes, a TV link stops at 4 AM.
+There are two views, **Tonight** and **All time**, and it stays on one until you change it. Use the buttons at the top or the left and right arrow keys. Once you've sent a TV link, there's also a switch on the scorekeeper's Game screen that turns the TV within a few seconds. It updates by itself, keeps the screen awake where the browser allows it, and shows a code for people to scan. Like the codes, a TV link stops at 4 AM.
 
 ## Letting people enter their own score
 
@@ -52,7 +52,7 @@ Plain files in `site/`, no build step. Pushing to `main` puts it online.
 | `site/setup.sql` | The script Setup hands out |
 | `site/sw.js` | Opening with no signal |
 
-The tests need Playwright (`bugs`, `new`, `saves`, `ideas`, `leave`, `monkey`, `e2e`, `offline`), plus `axe-core` for `look`. `live.cjs` and `join.cjs` run the whole thing against a real Postgres and PostgREST, started by `tests/server.sh`; they and `tv` also need `jsqr` and `pngjs`. `logic` and `crosscheck` need only Node.
+The tests need Playwright (`bugs`, `new`, `saves`, `ideas`, `leave`, `del`, `monkey`, `e2e`, `offline`), plus `axe-core` for `look`. `live.cjs` and `join.cjs` run the whole thing against a real Postgres and PostgREST, started by `tests/server.sh`; they and `tv` also need `jsqr` and `pngjs`. `logic` and `crosscheck` need only Node.
 
 ## Credits
 

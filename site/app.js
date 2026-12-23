@@ -175,9 +175,24 @@ function netbar() {
   if (GUEST) return;
   const n = S.unsaved, el = $("#net");
   const html = S.lost ? `<p><strong>This phone isn't the scorekeeper any more.</strong> The setup script was run from another phone. To score from here again, open Setup, copy the script from this phone and run it.</p>`
-    : S.stray ? `<p><strong>${S.stray.n} game${S.stray.n === 1 ? " was" : "s were"} scored on this phone before it was connected.</strong> Add ${S.stray.n === 1 ? "it" : "them"} to your scorebook?</p><button class="btn" data-act="strayadd">Add</button><button class="btn warn" data-act="straydrop">${ui.confirm === "straydrop" ? "Press again to throw away" : "Throw away"}</button>`
+    : S.stray ? `<p><strong>${S.stray.n} game${S.stray.n === 1 ? " was" : "s were"} scored on this phone before it was connected.</strong> Add ${S.stray.n === 1 ? "it" : "them"} to your scorebook?</p>${ui.confirm === "straydrop" ? delForm(S.stray.n === 1 ? "throw it away" : "throw them away", S.stray.n === 1 ? "Keep it" : "Keep them") : `<button class="btn" data-act="strayadd">Add</button><button class="btn warn" data-act="straydrop">Throw away</button>`}`
     : n ? `<p><strong>Not saved yet.</strong> Your scores are kept on this phone and will save when the connection is back.</p><button class="btn" data-act="retry">Try now</button>` : "";
+  if (el.contains(document.activeElement) && document.activeElement.tagName === "INPUT") return; // being typed in
   if (el.innerHTML !== html) el.innerHTML = html;
+}
+
+// Games are only ever deleted by typing the word out.
+const typedIt = () => (ui.word || "").replace(/[^a-z]/gi, "").toLowerCase() === "delete";
+const delForm = (what, keep) => `<form class="delf" id="delf"><label for="delw">Type <b>delete</b> to ${what}.</label><input type="text" id="delw" value="${esc(ui.word || "")}" maxlength="20" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
+  <div class="row"><button class="btn red" type="submit" ${typedIt() ? "" : "disabled"}>Delete</button><button class="btn" type="button" data-act="delx">${keep}</button></div></form>`;
+function askDel(k) { ui.confirm = k; ui.word = ""; render(); netbar(); const i = $("#delw"); if (i) { i.focus(); i.scrollIntoView({ block: "center" }); } }
+function delTyped() {
+  const k = ui.confirm;
+  if (!typedIt()) return;
+  document.activeElement?.blur(); ui.confirm = ""; ui.word = "";
+  if (k === "straydrop") return dropStray();
+  const id = k.slice(4); if (!k.startsWith("del:") || !gById(id)) return render();
+  ui.trash = gById(id); S.games = S.games.filter(g => g.id !== id); S.store.put("games/" + id, null); render(); toast("Game deleted.", ["undel", "Undo"]);
 }
 
 /* ---------- state ---------- */
@@ -919,7 +934,7 @@ function viewHistory() {
     return `<li class="gc"><div class="meta">${day(g.created)} · ${g.rounds.length} round${g.rounds.length === 1 ? "" : "s"} · ${label}</div>
      <p class="who">${order.map(id => { const x = `${esc(nm(id))} ${num(t[id])}`; return (g.winners || []).includes(id) ? `<strong>${x}</strong>` : x; }).join(" · ")}</p>
      <details data-k="his-${esc(g.id)}" ${del ? "open" : ""}><summary>Rounds</summary>${raceChart(g)}${g.rounds.length ? `<p class="note">Tap a score to fix it.</p>` : ""}${roundTable(g)}
-      <div class="row" style="margin:12px 0 4px">${g.status === "ended" ? `<button class="btn" data-act="resume" data-g="${esc(g.id)}">Keep playing</button>` : ""}<button class="btn ${del ? "red" : "warn"}" data-act="del" data-g="${esc(g.id)}">${del ? "Press again to delete" : "Delete game"}</button></div></details></li>`;
+      <div class="row" style="margin:12px 0 4px">${g.status === "ended" ? `<button class="btn" data-act="resume" data-g="${esc(g.id)}">Keep playing</button>` : ""}${del ? "" : `<button class="btn warn" data-act="del" data-g="${esc(g.id)}">Delete game</button>`}</div>${del ? delForm("delete this game", "Keep it") : ""}</details></li>`;
   }).join("")}</ul>`;
 }
 function viewSetup() {
@@ -930,7 +945,7 @@ function viewSetup() {
   <h3>TV screen</h3>
   <p class="note"><b>From this phone:</b> cast its screen to the TV, then open the TV screen here. Tap a name on it to score, so you never have to leave it.</p>
   <p class="note"><b>From a computer:</b> ${S.cloud ? "press Show a code, send a TV link to the computer, open it in Chrome and cast that tab. This phone stays free." : "connect a project above first. Then you can open a TV link there and cast it, and this phone stays free."}</p>
-  <button class="btn" data-act="tvopen">Open the TV screen</button>
+  <button class="btn" data-act="tvopen">Open the TV screen</button>${tvRow()}
   <h3>Entering scores</h3>
   <div class="seg" role="group" aria-label="Score entry"><button data-act="mode" data-v="cards" aria-pressed="${s.mode === "cards"}">Tap cards</button><button data-act="mode" data-v="type" aria-pressed="${s.mode === "type"}">Type totals</button></div>
   <p class="note" style="margin-top:8px">${s.mode === "cards" ? "Tap the cards each player ended the round with. The app does the math." : "Type each player's round score. Tap Flip 7 and the app adds the 15."}</p>
@@ -985,6 +1000,10 @@ function shareTogs(at) {
   ${t("self", s.self, "Let them enter their own score", "They pick their name once, then send in their score each round. You still save the round, and you can change any score.")}</div>
   ${(s.self || !s.seeAll) && S.cloud?.ver?.() === 1 ? `<div class="alert"><p style="margin:0 0 10px"><strong>One more step.</strong> ${s.self ? "Entering scores" : "Keeping all-time stats on the TV only"} needs the newest setup script. Copy it and run it in Supabase again, the same way as before. Your games stay.</p>${at ? `<button class="btn" data-act="qrsetup">Go to Setup</button>` : `<button class="btn" data-act="sqlcopy">Copy the script</button>`}</div>` : ""}`;
 }
+// A TV opened from a TV link tonight can be switched from here. Each press counts once, so its own buttons still work.
+const tvLinked = () => !!S.cloud && settings().tvUntil > Date.now();
+const tvRow = () => { const at = settings().screen?.v || "tv"; return tvLinked() ? `<div class="tvrow"><span>On the TV</span><div class="seg" role="group" aria-label="Show on the TV">${[["tv", "Tonight"], ["tv-all", "All time"]].map(([v, t]) => `<button data-act="screen" data-v="${v}" aria-pressed="${at === v}">${t}</button>`).join("")}</div></div>` : ""; };
+const tvSent = q => { putSettings({ tvUntil: q.until, ...(tvLinked() ? {} : { screen: null }) }); if (ui.qr === q) drawCode(); };
 const WHY = { unavailable: "Couldn't reach that project. Check the address and your connection. A free project that hasn't been used for a week is paused: open it in Supabase to wake it up.", badkey: "Supabase didn't accept that key. Copy the publishable key again.", nosetup: "The setup script hasn't been run in that project yet. That's step 2." };
 async function connect() {
   const p = cloud.parse(`${ui.cu || ""} ${ui.ck || ""}`), bad = t => { ui.cerr = t; ui.cbusy = false; render(); };
@@ -1041,7 +1060,8 @@ function drawCode() {
   ${q.url ? `<div class="row"><button class="btn" data-act="qrsend" data-v="">${q.said === "" ? "Copied" : navigator.share ? "Send the link" : "Copy the link"}</button><button class="btn" data-act="qr">New code</button></div>
   ${shareTogs(true)}
   <h3>On a TV</h3><p class="note"><b>From this phone:</b> cast its screen, then open the TV screen here.<br><b>From a computer:</b> send it a TV link, open that in Chrome and cast the tab. This phone stays free.</p>
-  <div class="row"><button class="btn" data-act="tvopen">Open the TV screen</button><button class="btn" data-act="qrsend" data-v="/tv">${q.said === "/tv" ? "Copied" : navigator.share ? "Send a TV link" : "Copy a TV link"}</button></div>` : ""}`;
+  <div class="row"><button class="btn" data-act="tvopen">Open the TV screen</button><button class="btn" data-act="qrsend" data-v="/tv">${q.said === "/tv" ? "Copied" : navigator.share ? "Send a TV link" : "Copy a TV link"}</button></div>
+  ${tvLinked() ? `${tvRow()}<p class="note">This switch is on your Game screen too.</p>` : ""}` : ""}`;
 }
 // Redrawing replaces the whole tab, so what the person had open, scrolled or focused is put back after.
 const focusKey = el => el?.id ? "#" + el.id : el?.dataset?.act ? JSON.stringify({ ...el.dataset }) : null;
@@ -1070,7 +1090,7 @@ function render() {
   // The scorekeeper's own phone as the TV shows the same thing a watcher's TV would, made here.
   const mineTv = !GUEST && ui.tv, before = mineTv && S.view, was = mineTv && rowsNow();
   if (mineTv) { S.view = { ...shown(), self: settings().self }; needTvCode(); }
-  main.innerHTML = GUEST ? guestView() : ui.tv ? tvView() : warn + (ui.tab === "stats" ? (ui.who && pById(ui.who) ? viewPlayer(pById(ui.who)) : ui.report ? viewReport() : viewStats()) : ui.tab === "history" ? viewHistory() : ui.tab === "setup" ? viewSetup() : g ? viewGame(g) : viewNew());
+  main.innerHTML = GUEST ? guestView() : ui.tv ? tvView() : warn + (ui.tab === "stats" ? (ui.who && pById(ui.who) ? viewPlayer(pById(ui.who)) : ui.report ? viewReport() : viewStats()) : ui.tab === "history" ? viewHistory() : ui.tab === "setup" ? viewSetup() : tvRow() + (g ? viewGame(g) : viewNew()));
   for (const d of main.querySelectorAll("details[data-k]")) if (open.includes(d.dataset.k)) d.open = true;
   for (const [k, x] of side) for (const e of main.querySelectorAll(".scroll[data-k]")) if (e.dataset.k === k) e.scrollLeft = x;
   if (fk) findKey(main, fk)?.focus({ preventScroll: true });
@@ -1178,7 +1198,7 @@ document.addEventListener("click", ev => {
     case "resume": resumeGame(b.dataset.g); break;
     case "retry": S.store.retry?.(); break;
     case "strayadd": addStray(); break;
-    case "straydrop": if (ui.confirm === "straydrop") { ui.confirm = ""; dropStray(); } else { ui.confirm = "straydrop"; netbar(); } break;
+    case "straydrop": askDel("straydrop"); break;
     case "undel": if (ui.trash) { putGame(ui.trash); ui.trash = null; toast("Game put back."); } break;
     case "end": ui.ending = !ui.ending; render(); break;
     case "endn": endGame(); break;
@@ -1209,6 +1229,7 @@ document.addEventListener("click", ev => {
     case "tvopen": if ($("#qr").open) $("#qr").close(); location.hash = "tv"; if (matchMedia("(pointer:coarse)").matches) goFull(); break;
     case "seeall": putSettings({ seeAll: !settings().seeAll }); if (ui.qr) drawCode(); break;
     case "self": putSettings({ self: !settings().self }); if (ui.qr) drawCode(); break;
+    case "screen": putSettings({ screen: { v: b.dataset.v, n: Date.now() } }); if (ui.qr) drawCode(); break;
     case "qrsetup": $("#qr").close(); location.hash = "setup"; break;
     // someone who scanned
     case "iam": sitAs(b.dataset.p); break;
@@ -1221,11 +1242,11 @@ document.addEventListener("click", ev => {
       // A TV gets a code of its own, asked for along with the one on show so it's ready by the time it's sent.
       const url = v ? q.tv : q.url;
       if (!url) break;
-      if (navigator.share) navigator.share({ title: v ? "Flip 7 on the TV" : "Flip 7, live", url }).catch(() => { });
-      else navigator.clipboard.writeText(url).then(() => { q.said = v; q.show = ""; }, () => { q.show = url; }).then(() => { if (ui.qr === q) drawCode(); });
+      if (navigator.share) navigator.share({ title: v ? "Flip 7 on the TV" : "Flip 7, live", url }).then(() => { if (v) tvSent(q); }, () => { });
+      else navigator.clipboard.writeText(url).then(() => { q.said = v; q.show = ""; }, () => { q.show = url; }).then(() => { if (v) tvSent(q); if (ui.qr === q) drawCode(); });
       break;
     }
-    case "qrstop": if (ui.confirm !== "qrstop") { ui.confirm = "qrstop"; render(); break; } ui.confirm = ""; render(); S.cloud.stop().then(() => toast("Done. Every code given out so far has stopped working."), () => toast("That didn't go through. Check your connection.")); break;
+    case "qrstop": if (ui.confirm !== "qrstop") { ui.confirm = "qrstop"; render(); break; } ui.confirm = ""; render(); S.cloud.stop().then(() => { if (tvLinked()) putSettings({ tvUntil: 0 }); toast("Done. Every code given out so far has stopped working."); }, () => toast("That didn't go through. Check your connection.")); break;
     case "bkhide": ui.backup = ""; render(); break;
     case "report": ui.report = true; ui.rtext = ""; render(); window.scrollTo({ top: 0 }); break;
     case "report0": ui.report = false; ui.rtext = ""; render(); break;
@@ -1237,12 +1258,8 @@ document.addEventListener("click", ev => {
     }
     case "mode": putSettings({ mode: b.dataset.v }); break;
     case "hide": { const p = pById(b.dataset.p); putPlayer({ ...p, hidden: !p.hidden }); break; }
-    case "del": {
-      const id = b.dataset.g;
-      if (ui.confirm === "del:" + id) { ui.confirm = ""; ui.trash = gById(id); S.games = S.games.filter(g => g.id !== id); S.store.put("games/" + id, null); render(); toast("Game deleted.", ["undel", "Undo"]); }
-      else { ui.confirm = "del:" + id; render(); }
-      break;
-    }
+    case "del": askDel("del:" + b.dataset.g); break;
+    case "delx": render(); netbar(); break;
     // sheet
     case "close": leaveSheet(); break;
     case "unkeep": unkeep(); break;
@@ -1286,6 +1303,7 @@ document.addEventListener("click", ev => {
 });
 document.addEventListener("submit", ev => {
   ev.preventDefault();
+  if (ev.target.id === "delf") return delTyped();
   const inp = ev.target.querySelector("input");
   const id = addPlayer(inp.value);
   inp.value = "";
@@ -1295,6 +1313,7 @@ document.addEventListener("submit", ev => {
 });
 document.addEventListener("input", ev => {
   if (ev.target.id === "target") ui.target = ev.target.value;
+  if (ev.target.id === "delw") { ui.word = ev.target.value; ev.target.form.querySelector("[type=submit]").disabled = !typedIt(); }
   if (["cu", "ck", "paste"].includes(ev.target.id)) ui[ev.target.id] = ev.target.value;
 });
 document.addEventListener("change", ev => {
@@ -1386,7 +1405,7 @@ function shown() {
 // project passes on only while that's switched on.
 function shareOut() {
   const { kinds, stats, players, ...v } = shown(), on = new Set(v.games.flatMap(g => g.ids)), s = settings();
-  return { shown: { ...v, all: false, kinds: [], stats: {}, players: players.filter(p => on.has(p.id)) }, more: { all: true, kinds, stats, players }, all: s.seeAll, self: s.self };
+  return { shown: { ...v, screen: (tvLinked() && s.screen) || null, all: false, kinds: [], stats: {}, players: players.filter(p => on.has(p.id)) }, more: { all: true, kinds, stats, players }, all: s.seeAll, self: s.self };
 }
 let shareT;
 function queueShare() { if (S.cloud && ready()) { clearTimeout(shareT); shareT = setTimeout(() => S.cloud.share(shareOut()), 200); } }
@@ -1472,7 +1491,7 @@ const mySent = g => (me.sent && me.sent.g === g.id && me.sent.r === g.rounds.len
 function pickMe(g) {
   if (!canEnter() || g.ids.includes(me.pid)) return "";
   if (me.watch === GUEST.code) return `<button class="btn whob" data-act="watching">Playing? Enter your own score</button>`;
-  return `<section class="who"><h2>Which one are you?</h2><p class="note">Pick your name once, then send in your own score each round from this phone.</p>
+  return `<section class="whoami"><h2>Which one are you?</h2><p class="note">Pick your name once, then send in your own score each round from this phone.</p>
     <div class="row">${g.ids.map(id => `<button class="chip" data-act="iam" data-p="${esc(id)}" ${ui.sitting ? "disabled" : ""}>${esc(nm(id))}</button>`).join("")}<button class="btn" data-act="watching">Just watching</button></div></section>`;
 }
 function myBar(g) {
@@ -1668,6 +1687,7 @@ function startGuest() {
   document.body.classList.add("guest"); document.title = "Flip 7, live";
   $(".brand span").innerHTML = "Live<br>scoreboard";
   const tabs = all => `<a href="${esc(GUEST.base)}/" data-tab="game">Live</a>${all ? `<a href="${esc(GUEST.base)}/stats" data-tab="stats">All time</a>` : ""}<a href="${esc(GUEST.base)}/tv" data-tab="tv" class="tvnav">TV view</a>`;
+  let turned = 0; try { turned = +localStorage.getItem(lk("flip7-turned")); } catch { }
   let had = true; $("nav").innerHTML = tabs(had);
   S.store = null; route();
   const net = $("#net"), main = $("#main");
@@ -1676,6 +1696,11 @@ function startGuest() {
     if (!v) { S.view = null; main.innerHTML = alone(quiet("Nothing here yet", "The scorekeeper's phone hasn't sent anything yet. Leave this open.")); return; }
     const before = S.view, was = rowsNow();
     S.view = v; S.players = v.players.map(p => ({ ...p, hidden: false })); S.games = v.games; S.settings = { track: v.track, mode: v.mode || "cards" };
+    // The scorekeeper switched the TV from their phone.
+    if (v.screen && v.tv !== false && ui.tv && v.screen.n !== turned) {
+      turned = v.screen.n; try { localStorage.setItem(lk("flip7-turned"), turned); } catch { }
+      if (v.screen.v !== (ui.tab === "tvall" ? "tv-all" : "tv")) location.hash = tvHref(v.screen.v === "tv-all" ? "tv-all" : "tv");
+    }
     if (seesAll() !== had) { had = seesAll(); $("nav").innerHTML = tabs(had); }
     if (v.tv && !GUEST.scan) cloud.scanCode(GUEST.code).then(c => { GUEST.scan = c; render(); });
     render(); celebrate(before, was); checkMine();

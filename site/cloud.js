@@ -164,7 +164,8 @@ function readLink(hash) {
   return m && { ref: m[1], code: m[2], key: m[3][0] === "~" ? PUB + m[3].slice(1) : m[3], base: `#v.${m[1]}.${m[2]}.${m[3]}`, sub: m[4] || "" };
 }
 // next(shown) with each new copy; state("ok" | "off" | "old") as the connection comes and goes.
-// Rests while nobody can see it, unless stay() says otherwise: a tab being cast to a TV may be behind other windows.
+// Rests while nobody can see it, unless stay() says it's a TV: a tab being cast may be behind other windows.
+// A TV also looks more often, so it turns soon after the scorekeeper switches it.
 function watch(l, next, state, stay = () => false) {
   let have = -1, live = false, t, busy = false, over = false;
   async function look() {
@@ -178,7 +179,7 @@ function watch(l, next, state, stay = () => false) {
       else { if (r.rev !== have) { have = r.rev; live = !!r.shown?.live; next(r.shown); } state("ok"); }
     } catch (e) { state(e.code === "badkey" || e.code === "nosetup" ? "old" : "off"); }
     busy = false;
-    if (!over) t = setTimeout(look, live ? 4000 : 12000);
+    if (!over) t = setTimeout(look, stay() ? 2500 : live ? 4000 : 12000);
   }
   addEventListener("online", look); document.addEventListener("visibilitychange", look);
   look();

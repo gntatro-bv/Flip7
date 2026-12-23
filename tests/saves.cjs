@@ -18,13 +18,13 @@ const cases = {
   },
   async "a delete made offline goes through later"(b, s) {
     const p = await open(b, s, { hash: "#history", seed: { ...players(["Ann", "Ben"]), ...game("g", [[E(210), E(20)]], { status: "done", winners: ["p0"], ended: 1 }) } });
-    await p.evaluate(() => window.__set({ fail: "unavailable" })); await p.click("summary"); await p.click("[data-act=del]"); await p.click("[data-act=del]"); await p.waitForTimeout(100);
+    await p.evaluate(() => window.__set({ fail: "unavailable" })); await p.click("summary"); await p.click("[data-act=del]"); await p.fill("#delw", "delete"); await p.click("#delf [type=submit]"); await p.waitForTimeout(100);
     assert.match(await p.textContent("#main"), /No games yet/); await p.evaluate(() => sessionStorage.setItem("__cfg", "{}")); await p.reload(); await p.waitForTimeout(700);
     assert.equal(await g(p), undefined); assert.match(await p.textContent("#main"), /No games yet/);
   },
   async "a deleted game can be put back"(b, s) {
     const p = await open(b, s, { hash: "#history", seed: { ...players(["Ann", "Ben"]), ...game("g", [[E(210), E(20)]], { status: "done", winners: ["p0"], ended: 1 }) } });
-    await p.click("summary"); await p.click("[data-act=del]"); await p.click("[data-act=del]"); await p.click("[data-act=undel]"); await p.waitForTimeout(150);
+    await p.click("summary"); await p.click("[data-act=del]"); await p.fill("#delw", "delete"); await p.click("#delf [type=submit]"); await p.click("[data-act=undel]"); await p.waitForTimeout(150);
     assert.equal((await g(p)).rounds.length, 1); assert.match(await p.textContent("#main"), /Ann 210/);
   },
   async "slow saves: a stale copy arriving doesn't undo what's on screen"(b, s) {
