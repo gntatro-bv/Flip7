@@ -1,7 +1,8 @@
 {
 const F7 = globalThis.F7;
 const cloud = globalThis.F7Cloud;
-// Opened from a scanned code: a page that only looks. It never touches a scorebook kept on the same phone.
+// Opened from a scanned code: a page that looks, and at most sends in one player's own score. It never touches a
+// scorebook kept on the same phone.
 const GUEST = cloud.readLink(location.hash);
 const lk = k => (GUEST ? k.replace("flip7-", "flip7-guest-") : k);
 const $ = s => document.querySelector(s);
@@ -190,7 +191,7 @@ try { const v = localStorage.getItem(lk("flip7-ver")); if (VER[v]) ui.ver = v; }
 ui.minOn = true;
 try { ui.minOn = localStorage.getItem(lk("flip7-min")) !== "off"; } catch { }
 const minGames = () => (ui.minOn ? F7.MIN_GAMES : 0);
-const settings = () => ({ mode: "cards", target: 200, auto: true, ...(S.settings || {}), track: { fz: false, sc: false, f3: false, f4: false, j1: false, ss: false, dc: false, ...(S.settings?.track || {}) } });
+const settings = () => ({ mode: "cards", target: 200, auto: true, seeAll: true, self: false, ...(S.settings || {}), track: { fz: false, sc: false, f3: false, f4: false, j1: false, ss: false, dc: false, ...(S.settings?.track || {}) } });
 // Action cards a player's round can be marked with. They never change the score.
 // only: "base" is the regular game's card, "v" is With a Vengeance's; neither means both.
 const ACT = [
@@ -276,11 +277,11 @@ function startGame(ids, target, v, br, first) {
 }
 function openSheet(gid, pid, round) {
   const g = gById(gid);
-  const e = round == null ? g.draft?.[pid] : g.rounds[round]?.[pid];
+  const e = (GUEST && mySent(g)?.e) || (round == null ? g.draft?.[pid] : g.rounds[round]?.[pid]);
   const typed = e ? !e.c : settings().mode === "type";
   const tv = e && !e.c ? typedPart(e) : 0; // what was typed: the score less the Flip 7 bonus the app added
   ui.sheet = {
-    gid, pid, round, typed,
+    gid, pid, round, typed, len: g.rounds.length,
     c: { ...newHand(), ...(e?.c ? clone(e.c) : {}) },
     b: !!e?.b, f: !!e?.f, s: e && !e.c && !e.b ? String(Math.abs(tv)) : tv ? String(Math.abs(tv)) : "", neg: tv < 0, dup: null, blank: false,
     give: e?.g15 || null,
@@ -301,7 +302,7 @@ function nextSeat(g, pid, d, need) {
   for (let k = 1; k < n; k++) { const id = g.ids[(i + d * k + n * n) % n]; if (!need || !g.draft?.[id]) return id; }
   return null;
 }
-const afterDone = (g, sh) => (sh.round == null && settings().auto ? nextSeat(g, sh.pid, 1, true) : null);
+const afterDone = (g, sh) => (!GUEST && sh.round == null && settings().auto ? nextSeat(g, sh.pid, 1, true) : null);
 // The arrows beside Done. Anything put in is kept; nothing put in is just a look.
 function stepSheet(d) {
   const sh = ui.sheet;
@@ -313,12 +314,18 @@ function closeSheet() {
   ui.sheet = null; renderSheet();
   const el = ui.from && findKey($("#main"), ui.from);
   if (el) el.focus({ preventScroll: true });
+  if (!shout.on && shout.queue.length) nextShout();
 }
 // The ×, a tap outside and Escape all go back to the main screen. A score that's been put in is kept, with a way to undo it.
 function leaveSheet() {
   const sh = ui.sheet, g = sh && gById(sh.gid);
   if (!g || sheetState(sh) === sh.was) return closeSheet();
   const old = (sh.round == null ? g.draft : g.rounds[sh.round])?.[sh.pid], name = nm(sh.pid), dup = sh.dup, was = g.status;
+  if (GUEST) {
+    if (isBlank(sh)) { closeSheet(); return toast("No score was entered, so nothing was sent."); }
+    const e = sheetEntry(sh); sh.dup = null; commitSheet();
+    return toast(`Sent your ${e.b ? "bust" : num(e.s)}.`);
+  }
   if (isBlank(sh)) { closeSheet(); return toast(old ? `No score was entered, so ${name}'s stays as it was.` : `No score was entered, so nothing was saved for ${name}.`); }
   sh.dup = null; sh.out = true;
   if (!commitSheet()) return;
@@ -370,6 +377,9 @@ function commitSheet(zero) {
   if (sh.dup != null) return;
   if (!zero && isBlank(sh)) { sh.blank = true; return renderSheet(); }
   const e = sheetEntry(sh), was = g.status;
+  if (GUEST) { sendScore(g, sh.pid, e); return true; }
+  // Looking at a score someone sent in, without changing it, leaves it theirs to fix.
+  if (sh.round == null && g.draft?.[sh.pid]?.me && sheetState(sh) === sh.was) e.me = g.draft[sh.pid].me;
   if (sh.round == null) (g.draft ||= {})[sh.pid] = e;
   else { g.rounds[sh.round][sh.pid] = e; restatus(g); }
   if (was === "done" && g.status === "active") {
@@ -418,13 +428,15 @@ function resumeGame(gid) {
   if (ui.tab !== "game") location.hash = "game";
 }
 // Pasted text can be anything, so only what a game is made of gets through.
+const whole = (v, lo, hi) => Math.min(hi, Math.max(lo, Math.round(+v) || 0));
+const cleanEntry = e => {
+  const hand = c => ({ n: (c.n || []).filter(n => n >= 0 && n <= 13).map(Number), m: (c.m || []).filter(m => Math.abs(m) <= 10).map(Number), x2: !!c.x2, d2: !!c.d2, l13: !!c.l13 });
+  return { s: whole(e.s, -999, 999), b: !!e.b, f: !!e.f, ...(e.c && typeof e.c === "object" ? { c: hand(e.c) } : {}), ...(okId(e.g15) ? { g15: e.g15 } : {}), ...Object.fromEntries(ACT.filter(a => e[a.k]).map(a => [a.k, whole(e[a.k], 0, 9)])) };
+};
 const okId = x => typeof x === "string" && /^[\w-]{1,64}$/.test(x);
 function cleanGame(g) {
   if (!g || !okId(g.id) || !Array.isArray(g.ids) || !Array.isArray(g.rounds) || g.ids.length < 2 || !g.ids.every(okId) || new Set(g.ids).size < g.ids.length) return null;
-  const whole = (v, lo, hi) => Math.min(hi, Math.max(lo, Math.round(+v) || 0));
-  const hand = c => ({ n: (c.n || []).filter(n => n >= 0 && n <= 13).map(Number), m: (c.m || []).filter(m => Math.abs(m) <= 10).map(Number), x2: !!c.x2, d2: !!c.d2, l13: !!c.l13 });
-  const entry = e => ({ s: whole(e.s, -999, 999), b: !!e.b, f: !!e.f, ...(e.c && typeof e.c === "object" ? { c: hand(e.c) } : {}), ...(okId(e.g15) ? { g15: e.g15 } : {}), ...Object.fromEntries(ACT.filter(a => e[a.k]).map(a => [a.k, whole(e[a.k], 0, 9)])) });
-  const round = r => Object.fromEntries(g.ids.filter(id => r?.[id] && typeof r[id] === "object").map(id => [id, entry(r[id])]));
+    const round = r => Object.fromEntries(g.ids.filter(id => r?.[id] && typeof r[id] === "object").map(id => [id, cleanEntry(r[id])]));
   return { id: g.id, created: +g.created || Date.now(), ended: +g.ended || null, target: whole(g.target, 1, 9999) || 200, ids: [...g.ids], rounds: g.rounds.map(round), draft: round(g.draft), status: g.status === "active" ? "active" : g.status === "ended" ? "ended" : "done", winners: [], ...(g.v ? { v: true } : {}), ...(g.v && g.br ? { br: true } : {}), ...(g.d0 ? { d0: whole(g.d0, 0, g.ids.length - 1) } : {}) };
 }
 // Adds players and games to this scorebook. Someone already here is matched by name; a game already here stays as it is.
@@ -460,6 +472,41 @@ function addStray() {
 function dropStray() {
   try { localStorage.removeItem(lk("flip7-scorebook-v1")); } catch { }
   S.stray = null; netbar();
+}
+
+/* ---------- scores people enter for themselves ---------- */
+// What a phone sent in, worked out again here from its cards, so nothing impossible gets into the scorebook.
+function theirEntry(raw, g, pid) {
+  let e; try { e = cleanEntry(raw); } catch { return null; }
+  const br = !!g.br, V = !!g.v;
+  if (e.g15 && (!br || e.g15 === pid || !g.ids.includes(e.g15) || !e.f || e.b)) delete e.g15;
+  for (const a of ACT) if (a.only !== (V ? "v" : "base")) delete e[a.k];
+  if (e.c) {
+    const c = e.c, x = e.c = { n: [...new Set(c.n.map(Math.round))].filter(n => n <= (V ? 13 : 12)), m: [...new Set(c.m)].filter(m => (V ? VMODS : MODS).includes(m)), x2: !V && c.x2, d2: V && c.d2, l13: V && c.l13 };
+    if (handCount(x) > 7) return null;
+    const r = F7.cardScore(x, br); e.f = r.f && !e.b; if (!e.f) delete e.g15;
+    e.s = e.b ? (br ? Math.min(0, x.m.reduce((a, m) => a + m, 0)) : 0) : r.s - (e.g15 ? 15 : 0);
+  } else {
+    if (e.b) { e.f = false; e.s = br ? Math.min(0, e.s) : 0; } else if (!br) e.s = Math.max(0, e.s);
+  }
+  return e;
+}
+// The scorekeeper has the last word: a score put in here is never replaced by one sent in.
+const took = new Set();
+function takeScores(rows) {
+  const done = [], g = active() && clone(active()); let any = false;
+  if (!ready()) return done;
+  for (const r of rows) {
+    if (ui.sheet?.pid === r.pid && ui.sheet.round == null) continue; // being scored here right now
+    const had = g?.draft?.[r.pid], now = g && r.game === g.id && r.round === g.rounds.length && g.ids.includes(r.pid);
+    if (!took.has(r.n) && now && (!had || had.me < r.n)) {
+      const e = theirEntry(r.body, g, r.pid);
+      if (e) { (g.draft ||= {})[r.pid] = { ...e, me: r.n }; any = true; }
+    }
+    took.add(r.n); done.push(r.n);
+  }
+  if (any) putGame(g);
+  return done;
 }
 
 /* ---------- views ---------- */
@@ -553,7 +600,7 @@ function viewGame(g) {
     <span class="pname">${esc(nm(id))}${F7.dealer(g) === id ? `<span class="deal">Deals</span>` : ""}${g.rounds.length && t[id] === top && top > 0 ? `<span class="lead-mark">Leading</span>` : ""}</span>
     <span class="ptotal">${num(t[id])}</span>
     <span class="bar"><i style="width:${Math.max(0, Math.min(100, (t[id] / g.target) * 100))}%"></i></span>
-    <span class="pnow">${g.draft?.[id] ? `This round: ${entryTag(g.draft[id])}${after(g, id)}` : need ? `Tap to score. <span class="aft">${!need[id] ? "Ahead for now" : !g.br && need[id] > F7.MOST[g.v ? "v" : "base"] ? "Can't win this round" : `Needs ${need[id]} to win`}</span>` : `Tap to score round ${rd}`}${hitsOn(g.draft, id).map(o => ` <span class="tag bust">−15 from ${esc(nm(o))}</span>`).join("")}</span>
+    <span class="pnow">${g.draft?.[id] ? `This round: ${entryTag(g.draft[id])}${after(g, id)}${g.draft[id].me ? ` <span class="note">· from their phone</span>` : ""}` : need ? `Tap to score. <span class="aft">${!need[id] ? "Ahead for now" : !g.br && need[id] > F7.MOST[g.v ? "v" : "base"] ? "Can't win this round" : `Needs ${need[id]} to win`}</span>` : `Tap to score round ${rd}`}${hitsOn(g.draft, id).map(o => ` <span class="tag bust">−15 from ${esc(nm(o))}</span>`).join("")}</span>
   </button></li>`).join("")}</ul>
   <div class="dock"><button class="go" data-act="save" ${missing.length ? "disabled" : ""}>${missing.length ? `Waiting on ${missing.length > 3 ? `${missing.length} players` : missing.map(id => esc(nm(id))).join(", ")}` : `Save round ${rd}`}</button></div>
   ${g.rounds.length ? `<h3>Rounds</h3><p class="note">Tap a score to fix it.</p>${roundTable(g)}` : ""}
@@ -603,7 +650,7 @@ function playerCard(p, { st, stAll, tr }, ver, own) {
     </div>${sparkFor(tr(p.id))}</article>`}`;
 }
 // One player: their numbers, how they do against each person, the records they hold, and every finished game.
-const verSeg = () => (GUEST && S.view.kinds.length < 2 ? "" : `<div class="seg sver" role="group" aria-label="Which game">${Object.entries(VER).filter(([k]) => !GUEST || k === "all" || S.view.kinds.includes(k)).map(([k, t]) => `<button data-act="sver" data-v="${k}" aria-pressed="${ui.ver === k}">${t}</button>`).join("")}</div>`);
+const verSeg = () => ((GUEST || ui.tv) && S.view.kinds.length < 2 ? "" : `<div class="seg sver" role="group" aria-label="Which game">${Object.entries(VER).filter(([k]) => !GUEST || k === "all" || S.view.kinds.includes(k)).map(([k, t]) => `<button data-act="sver" data-v="${k}" aria-pressed="${ui.ver === k}">${t}</button>`).join("")}</div>`);
 const viewPlayer = p => `<a class="btn" href="#stats">← Back to Stats</a>${playerTitle(p)}${playerBody(p)}`;
 const playerTitle = p => `<h2 class="pname2" style="--c:${pColor(p.id)}">${esc(p.name)}${p.hidden ? ` <span class="note">(hidden)</span>` : ""}</h2>`;
 function playerBody(p) {
@@ -637,7 +684,7 @@ const ord = n => n + (n % 100 > 10 && n % 100 < 14 ? "th" : { 1: "st", 2: "nd", 
 const kindOf = g => (g.br ? "br" : g.v ? "v" : "base");
 const kindsNow = () => (GUEST ? S.view.kinds : [...new Set(S.games.filter(F7.counts).map(kindOf))]);
 const effVer = () => {
-  const kinds = kindsNow(), v = GUEST && !kinds.includes(ui.ver) ? "all" : ui.ver;
+  const kinds = kindsNow(), v = (GUEST || ui.tv) && !kinds.includes(ui.ver) ? "all" : ui.ver;
   return v === "all" && kinds.length === 1 ? kinds[0] : v;
 };
 const byWins = st => S.players.filter(p => st[p.id]?.games).sort((a, b) => st[b.id].wins - st[a.id].wins || (st[b.id].winPct ?? 0) - (st[a.id].winPct ?? 0) || a.name.localeCompare(b.name));
@@ -880,6 +927,10 @@ function viewSetup() {
   const ps = [...S.players].sort((a, b) => a.hidden - b.hidden || a.name.localeCompare(b.name));
   return `<h2>Setup</h2>
   ${onlineTop()}
+  <h3>TV screen</h3>
+  <p class="note"><b>From this phone:</b> cast its screen to the TV, then open the TV screen here. Tap a name on it to score, so you never have to leave it.</p>
+  <p class="note"><b>From a computer:</b> ${S.cloud ? "press Show a code, send a TV link to the computer, open it in Chrome and cast that tab. This phone stays free." : "connect a project above first. Then you can open a TV link there and cast it, and this phone stays free."}</p>
+  <button class="btn" data-act="tvopen">Open the TV screen</button>
   <h3>Entering scores</h3>
   <div class="seg" role="group" aria-label="Score entry"><button data-act="mode" data-v="cards" aria-pressed="${s.mode === "cards"}">Tap cards</button><button data-act="mode" data-v="type" aria-pressed="${s.mode === "type"}">Type totals</button></div>
   <p class="note" style="margin-top:8px">${s.mode === "cards" ? "Tap the cards each player ended the round with. The app does the math." : "Type each player's round score. Tap Flip 7 and the app adds the 15."}</p>
@@ -921,10 +972,18 @@ function onlineSteps() {
 }
 function onlineTop() {
   return `<section class="online"><h3>${S.cloud ? "Let people watch" : "Save online and let people watch"}</h3>
-  ${S.cloud ? `<p class="note">Anyone who scans your code sees the game as you score it and tonight's stats. They can't change anything. You get a new code every time you open it, and codes stop working at 4 AM. There's a link for a TV there too.</p>
+  ${S.cloud ? `<p class="note">Anyone who scans your code sees the game as you score it and tonight's stats. You get a new code every time you open it, and codes stop working at 4 AM.</p>
+  ${shareTogs()}
   <div class="row"><button class="go qrgo" data-act="qr">Show a code</button><button class="btn ${ui.confirm === "qrstop" ? "red" : ""}" data-act="qrstop">${ui.confirm === "qrstop" ? "Press again: everyone watching is cut off" : "Stop all codes"}</button></div>
   <details data-k="online"><summary>New phone, or a different project</summary><p class="note">To score from a new phone, open this page on it and follow these steps with the same project. Your games come with it, and this phone stops being the scorekeeper.</p>${onlineSteps()}</details>`
   : `<p class="note">Right now your games are only on this phone. Connect a free Supabase project and they're saved online too, and people can scan a code to watch the game live. If you change phones, the same steps bring your games back.</p>${onlineSteps()}`}</section>`;
+}
+// What people who scan the code can do. In Setup, and with the code itself.
+function shareTogs(at) {
+  const s = settings(), t = (k, on, name, desc) => `<button class="trk" data-act="${k}" aria-pressed="${on}"><span class="sw" aria-hidden="true"></span><span><b>${name}</b><span class="note">${desc}</span></span></button>`;
+  return `<div class="tracks">${t("seeall", s.seeAll, "Show them all-time stats", "When this is off, people who scan see tonight only. The TV screen always has both.")}
+  ${t("self", s.self, "Let them enter their own score", "They pick their name once, then send in their score each round. You still save the round, and you can change any score.")}</div>
+  ${(s.self || !s.seeAll) && S.cloud?.ver?.() === 1 ? `<div class="alert"><p style="margin:0 0 10px"><strong>One more step.</strong> ${s.self ? "Entering scores" : "Keeping all-time stats on the TV only"} needs the newest setup script. Copy it and run it in Supabase again, the same way as before. Your games stay.</p>${at ? `<button class="btn" data-act="qrsetup">Go to Setup</button>` : `<button class="btn" data-act="sqlcopy">Copy the script</button>`}</div>` : ""}`;
 }
 const WHY = { unavailable: "Couldn't reach that project. Check the address and your connection. A free project that hasn't been used for a week is paused: open it in Supabase to wake it up.", badkey: "Supabase didn't accept that key. Copy the publishable key again.", nosetup: "The setup script hasn't been run in that project yet. That's step 2." };
 async function connect() {
@@ -959,7 +1018,7 @@ async function showCode() {
   queueShare(); // the page may have been open since yesterday
   ui.qr = {}; drawCode(); if (!box.open) box.showModal();
   const mine = ui.qr;
-  try { const r = await S.cloud.code(); Object.assign(mine, { url: cloud.link(S.cfg, r.code), until: r.until }); }
+  try { const [r, t] = await Promise.all([S.cloud.code(), S.cloud.code(true)]); Object.assign(mine, { url: cloud.link(S.cfg, r.code), tv: cloud.link(S.cfg, t.code) + "/tv", until: r.until }); }
   catch (e) { mine.err = e.code === "revoked" ? "This phone isn't the scorekeeper any more." : "Couldn't get a code. It needs a connection."; }
   if (ui.qr === mine) drawCode();
 }
@@ -975,12 +1034,14 @@ function qrSvg(url, far) {
 }
 function drawCode() {
   const q = ui.qr || {};
-  $("#qr").innerHTML = `<div class="qhead"><h2 id="qr-t">Scan to watch</h2><button class="x" data-act="qrclose" aria-label="Close">×</button></div>
+  $("#qr").innerHTML = `<div class="qhead"><h2 id="qr-t">${settings().self ? "Scan to join in" : "Scan to watch"}</h2><button class="x" data-act="qrclose" aria-label="Close">×</button></div>
   <div class="qcard">${q.url ? qrSvg(q.url) : q.err ? `<p>${esc(q.err)}</p><button class="btn" data-act="qr">Try again</button>` : `<p>Making a new code…</p>`}</div>
   ${q.show ? `<textarea class="bk" readonly rows="4" aria-label="Link to copy">${esc(q.show)}</textarea>` : ""}
-  <p class="note">Shows this game live and tonight's stats. Nobody can change a score. ${q.until ? `Works until ${new Date(q.until).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}.` : ""}</p>
-  ${q.url ? `<div class="row"><button class="btn" data-act="qrsend" data-v="">${q.said === "" ? "Copied" : navigator.share ? "Send the link" : "Copy the link"}</button><button class="btn" data-act="qrsend" data-v="/tv">${q.said === "/tv" ? "Copied" : navigator.share ? "Send a TV link" : "Copy a TV link"}</button><button class="btn" data-act="qr">New code</button></div>
-  <p class="note" style="margin:12px 0 0">For a TV, open the TV link in its browser, or on a laptop plugged into it.</p>` : ""}`;
+  <p class="note">Shows this game live and tonight's stats. ${settings().self ? "People can enter their own score." : "Nobody can change a score."} ${q.until ? `Works until ${new Date(q.until).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}.` : ""}</p>
+  ${q.url ? `<div class="row"><button class="btn" data-act="qrsend" data-v="">${q.said === "" ? "Copied" : navigator.share ? "Send the link" : "Copy the link"}</button><button class="btn" data-act="qr">New code</button></div>
+  ${shareTogs(true)}
+  <h3>On a TV</h3><p class="note"><b>From this phone:</b> cast its screen, then open the TV screen here.<br><b>From a computer:</b> send it a TV link, open that in Chrome and cast the tab. This phone stays free.</p>
+  <div class="row"><button class="btn" data-act="tvopen">Open the TV screen</button><button class="btn" data-act="qrsend" data-v="/tv">${q.said === "/tv" ? "Copied" : navigator.share ? "Send a TV link" : "Copy a TV link"}</button></div>` : ""}`;
 }
 // Redrawing replaces the whole tab, so what the person had open, scrolled or focused is put back after.
 const focusKey = el => el?.id ? "#" + el.id : el?.dataset?.act ? JSON.stringify({ ...el.dataset }) : null;
@@ -992,7 +1053,8 @@ function render() {
   // Not while a name is being typed, nor between press and release, or the click would land on nothing.
   if (ui.down || (f && main.contains(f) && f.tagName === "INPUT")) { ui.pending = true; return; }
   ui.pending = false;
-  document.querySelectorAll("nav a").forEach(a => a.dataset.tab === ui.tab ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
+  const tab = GUEST && ui.tab === "stats" && !seesAll() ? "game" : ui.tab;
+  document.querySelectorAll("nav a").forEach(a => a.dataset.tab === tab ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
   netbar();
   const any = S.seen.g && S.seen.p;
   if (!GUEST && (!S.store || (!ready() && !(S.slow && any)))) {
@@ -1005,13 +1067,18 @@ function render() {
   const open = [...main.querySelectorAll("details[open][data-k]")].map(d => d.dataset.k);
   const side = [...main.querySelectorAll(".scroll[data-k]")].filter(e => e.scrollLeft).map(e => [e.dataset.k, e.scrollLeft]);
   const fk = f && main.contains(f) ? focusKey(f) : null;
-  main.innerHTML = GUEST ? guestView() : warn + (ui.tab === "stats" ? (ui.who && pById(ui.who) ? viewPlayer(pById(ui.who)) : ui.report ? viewReport() : viewStats()) : ui.tab === "history" ? viewHistory() : ui.tab === "setup" ? viewSetup() : g ? viewGame(g) : viewNew());
+  // The scorekeeper's own phone as the TV shows the same thing a watcher's TV would, made here.
+  const mineTv = !GUEST && ui.tv, before = mineTv && S.view, was = mineTv && rowsNow();
+  if (mineTv) { S.view = { ...shown(), self: settings().self }; needTvCode(); }
+  main.innerHTML = GUEST ? guestView() : ui.tv ? tvView() : warn + (ui.tab === "stats" ? (ui.who && pById(ui.who) ? viewPlayer(pById(ui.who)) : ui.report ? viewReport() : viewStats()) : ui.tab === "history" ? viewHistory() : ui.tab === "setup" ? viewSetup() : g ? viewGame(g) : viewNew());
   for (const d of main.querySelectorAll("details[data-k]")) if (open.includes(d.dataset.k)) d.open = true;
   for (const [k, x] of side) for (const e of main.querySelectorAll(".scroll[data-k]")) if (e.dataset.k === k) e.scrollLeft = x;
   if (fk) findKey(main, fk)?.focus({ preventScroll: true });
   drawSparks();
+  if (before) celebrate(before, was);
   if (GUEST) return;
   queueShare();
+  S.cloud?.inbox?.(ready() && settings().self && active() ? takeScores : null);
   // A sheet for a round that's no longer there (undone or deleted somewhere else) closes.
   if (ui.sheet) { const sg = gById(ui.sheet.gid); if (!sg || !sg.ids.includes(ui.sheet.pid) || (ui.sheet.round != null && !sg.rounds[ui.sheet.round])) closeSheet(); }
 }
@@ -1035,13 +1102,14 @@ function renderSheet(fresh) {
   // Brutal Flip 7: keep the 15, or take it off someone else.
   const giveRow = BR && e.f ? `<div class="give" role="group" aria-label="Flip 7 bonus"><span class="gl">Flip 7 bonus</span>
     <button data-act="give" data-p="me" aria-pressed="${!sh.give}">+15 to me</button>${g.ids.filter(id => id !== sh.pid).map(id => `<button data-act="give" data-p="${esc(id)}" aria-pressed="${sh.give === id}">−15 to ${esc(nm(id))}</button>`).join("")}
-    ${sh.typed && sh.give ? `<p class="note">Type their score without the 15.</p>` : ""}</div>` : "";
+    ${sh.typed && sh.give ? `<p class="note">Type ${GUEST ? "your" : "their"} score without the 15.</p>` : ""}</div>` : "";
   let body;
+  const you = (t, y) => (GUEST ? y : t);
   if (sh.typed) {
     // An on-page keypad, not the phone keyboard: with the keyboard up, taps on this
     // bottom panel could land off target on a real phone and the Flip 7 button did nothing.
     const off = sh.b && !BR ? "disabled" : "", odd = oddScore(sh, g);
-    body = `${odd ? `<p class="odd" role="status">${odd}</p>` : ""}<p class="note">${BR && sh.b ? "Type the minus cards they were hit with." : "Type the round score. Flip 7 adds the 15."}</p>
+    body = `${odd ? `<p class="odd" role="status">${odd}</p>` : ""}<p class="note">${BR && sh.b ? `Type the minus cards ${you("they", "you")} were hit with.` : "Type the round score. Flip 7 adds the 15."}</p>
     <div class="keys" role="group" aria-label="Score keypad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(k => `<button class="key" data-act="key" data-k="${k}" ${off}>${k}</button>`).join("")}
       <button class="key small" data-act="kclr" ${off}>Clear</button><button class="key" data-act="key" data-k="0" ${off}>0</button><button class="key small" data-act="kdel" aria-label="Delete last digit" ${off}>Delete</button>
       ${BR && !sh.b ? `<button class="key small wide" data-act="ksign" aria-pressed="${!!sh.neg}">${sh.neg ? "Make it plus" : "Make it minus (−)"}</button>` : ""}</div>
@@ -1057,8 +1125,8 @@ function renderSheet(fresh) {
     const mods = V
       ? `<button class="mod minus" data-act="d2" aria-pressed="${!!c.d2}" ${off}>÷2</button>${VMODS.map(m => `<button class="mod minus" data-act="mod" data-m="${m}" aria-pressed="${c.m.includes(m)}" aria-label="minus ${-m}" ${off}>${modTxt(m)}</button>`).join("")}`
       : `<button class="mod" data-act="x2" aria-pressed="${c.x2}" ${off}>×2</button>${MODS.map(m => `<button class="mod" data-act="mod" data-m="${m}" aria-pressed="${c.m.includes(m)}" ${off}>+${m}</button>`).join("")}`;
-    body = `<div class="hand" aria-label="Cards">${hand || `<span class="empty">Tap the cards they ended with.</span>`}</div>
-    ${sh.dup != null ? `<div class="dup" role="alert"><strong>They already have a ${sh.dup}.</strong> A second ${sh.dup} is a bust.
+    body = `<div class="hand" aria-label="Cards">${hand || `<span class="empty">Tap the cards ${you("they", "you")} ended with.</span>`}</div>
+    ${sh.dup != null ? `<div class="dup" role="alert"><strong>${you("They", "You")} already have a ${sh.dup}.</strong> A second ${sh.dup} is a bust.
       <div class="row"><button class="btn" data-act="dupbust">Bust</button><button class="btn" data-act="dupback">Take back the ${sh.dup}</button></div></div>` : ""}
     <div class="nums ${V ? "v" : ""}">${nums}</div>
     <div class="mods">${mods}</div>
@@ -1072,9 +1140,9 @@ function renderSheet(fresh) {
     ${scoreLine}${body}
     ${acts.some(a => !a.toggle) ? `<div class="steps">${acts.filter(a => !a.toggle).map(a => `<div class="step" data-k="${a.k}" style="--a:${a.col}"><span class="sl">${a.name}</span>
       <button class="sb" data-act="xsub" data-k="${a.k}" aria-label="One less ${a.name}" ${sh.x[a.k] ? "" : "disabled"}>−</button><span class="sn" aria-live="polite">${sh.x[a.k]}</span><button class="sb" data-act="xadd" data-k="${a.k}" aria-label="One more ${a.name}">+</button></div>`).join("")}</div>` : ""}
-    <div class="sdock">${sh.blank && isBlank(sh) ? `<div class="dup" role="alert" style="margin:0"><strong>No ${sh.typed ? "score" : "cards"} yet for ${esc(nm(sh.pid))}.</strong> Did they bust, or score 0?
+    <div class="sdock">${sh.blank && isBlank(sh) ? `<div class="dup" role="alert" style="margin:0"><strong>No ${sh.typed ? "score" : "cards"} yet${GUEST ? "" : ` for ${esc(nm(sh.pid))}`}.</strong> Did ${you("they", "you")} bust, or score 0?
       <div class="row"><button class="btn" data-act="blankbust">Bust</button><button class="btn" data-act="blank0">Scored 0</button></div></div>`
-    : `<div class="drow">${arrow(-1)}<button class="go" data-act="done" ${sh.dup != null ? "disabled" : ""}>${sh.dup != null ? `Second ${sh.dup}: bust or take it back?` : `<span>Done${nx ? `<small>then ${esc(nm(nx))}</small>` : ""}</span>`}</button>${arrow(1)}</div>`}</div>
+    : `<div class="drow">${GUEST ? "" : arrow(-1)}<button class="go" data-act="done" ${sh.dup != null ? "disabled" : ""}>${sh.dup != null ? `Second ${sh.dup}: bust or take it back?` : `<span>${GUEST ? "Send my score" : "Done"}${nx ? `<small>then ${esc(nm(nx))}</small>` : ""}</span>`}</button>${GUEST ? "" : arrow(1)}</div>`}</div>
   </div>`;
   const el = box.querySelector(".sheet");
   el.scrollTop = top;
@@ -1082,11 +1150,14 @@ function renderSheet(fresh) {
 }
 
 /* ---------- events ---------- */
+// All that a page opened from a code can do: look around, say who's playing, and fill in that one score.
+const LOOK = ["sver", "sortdir", "full", "iam", "iamnot", "watching", "mine"];
+const FILL = ["close", "done", "blankbust", "blank0", "scards", "stype", "num", "dupbust", "dupback", "x2", "d2", "l13", "sj1", "mod", "sbust", "sfz", "sf7", "xadd", "xsub", "sclear", "ksign", "give", "key", "kdel", "kclr"];
 document.addEventListener("click", ev => {
   const b = ev.target.closest("[data-act]");
   if (!b || b.disabled) return;
   const a = b.dataset.act, sh = ui.sheet;
-  if (GUEST && !["sver", "sortdir", "full"].includes(a)) return;
+  if (GUEST && !LOOK.includes(a) && !(sh && FILL.includes(a))) return;
   // A phone can leave the cursor in a field when a button is tapped, which would hold up the redraw.
   if (document.activeElement?.tagName === "INPUT") document.activeElement.blur();
   if (!["del", "undo", "straydrop", "qrstop"].includes(a)) ui.confirm = "";
@@ -1112,7 +1183,7 @@ document.addEventListener("click", ev => {
     case "end": ui.ending = !ui.ending; render(); break;
     case "endn": endGame(); break;
     case "endx": ui.ending = false; render(); break;
-    case "rematch": { const g = gById(b.dataset.g); ui.tab = "game"; startGame(g.ids.filter(pById), g.target, !!g.v, !!g.br, F7.nextFirst(g, pById)); break; }
+    case "rematch": { const g = gById(b.dataset.g); if (!ui.tv) ui.tab = "game"; startGame(g.ids.filter(pById), g.target, !!g.v, !!g.br, F7.nextFirst(g, pById)); break; }
     case "dealer": { const g = clone(active()); g.d0 = ((g.d0 || 0) + 1) % g.ids.length; putGame(g); break; }
     case "copy": {
       const txt = F7.backup(S.games, S.players);
@@ -1134,10 +1205,22 @@ document.addEventListener("click", ev => {
     case "sqlcopy": cloud.script().then(t => copyText(t, "Script copied. Paste it into Supabase's SQL Editor.", () => { ui.sql = t; }), () => toast("Couldn't load the script. Check your connection.")); break;
     case "connect": connect(); break;
     case "qr": showCode(); break;
-    case "full": document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => { }); break;
+    case "full": document.fullscreenElement ? document.exitFullscreen() : goFull(); break;
+    case "tvopen": if ($("#qr").open) $("#qr").close(); location.hash = "tv"; if (matchMedia("(pointer:coarse)").matches) goFull(); break;
+    case "seeall": putSettings({ seeAll: !settings().seeAll }); if (ui.qr) drawCode(); break;
+    case "self": putSettings({ self: !settings().self }); if (ui.qr) drawCode(); break;
+    case "qrsetup": $("#qr").close(); location.hash = "setup"; break;
+    // someone who scanned
+    case "iam": sitAs(b.dataset.p); break;
+    case "iamnot": sitAs(null); break;
+    case "watching": me.watch = me.watch === GUEST.code ? "" : GUEST.code; keepMe(); render(); break;
+    case "mine": { const g = myGame(); if (g) openSheet(g.id, me.pid, null); break; }
     case "qrclose": $("#qr").close(); break;
     case "qrsend": {
-      const q = ui.qr, v = b.dataset.v, url = q?.url + v; if (!q?.url) break;
+      const q = ui.qr, v = b.dataset.v; if (!q?.url) break;
+      // A TV gets a code of its own, asked for along with the one on show so it's ready by the time it's sent.
+      const url = v ? q.tv : q.url;
+      if (!url) break;
       if (navigator.share) navigator.share({ title: v ? "Flip 7 on the TV" : "Flip 7, live", url }).catch(() => { });
       else navigator.clipboard.writeText(url).then(() => { q.said = v; q.show = ""; }, () => { q.show = url; }).then(() => { if (ui.qr === q) drawCode(); });
       break;
@@ -1246,7 +1329,7 @@ for (const t of ["pointerup", "pointercancel"]) document.addEventListener(t, () 
 document.addEventListener("keydown", ev => {
   const sh = ui.sheet, k = ev.key;
   if (!sh && ev.target._at && ["ArrowLeft", "ArrowRight", "Home", "End"].includes(k)) { ev.preventDefault(); const at = +ev.target.getAttribute("aria-valuenow"); return raceTo(ev.target, k === "Home" ? 1 : k === "End" ? 1e6 : at + (k === "ArrowLeft" ? -1 : 1)); }
-  if (tvKeys(ev)) return;
+  if (!sh && tvKeys(ev)) return;
   if (!sh) { if (k === "Enter" && ev.target.classList?.contains("ren")) ev.target.blur(); return; }
   if (k === "Escape") return leaveSheet();
   if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
@@ -1265,8 +1348,10 @@ function route() {
   const y = !who && ui.who && (GUEST || h === "stats") ? ui.statsY || 0 : who ? 0 : null;
   try { ui.who = who && decodeURIComponent(who); } catch { ui.who = null; }
   ui.tab = who ? (GUEST && ui.back !== "stats" ? "game" : "stats") : (GUEST ? h === "stats" : TABS.includes(h)) ? h : "game";
-  ui.tv = !!GUEST && (h === "tv" || h === "tv-all"); if (ui.tv) ui.tab = h === "tv" ? "tv" : "tvall";
+  ui.tv = h === "tv" || h === "tv-all"; if (ui.tv) ui.tab = h === "tv" ? "tv" : "tvall";
   document.body.classList.toggle("tv", ui.tv); stayAwake(); stir();
+  if (!GUEST) S.view = null;
+  if (!ui.tv && document.fullscreenElement) document.exitFullscreen().catch(() => { });
   ui.confirm = ""; ui.pending = false; ui.report = false; ui.rtext = "";
   if (ui.sheet) { ui.sheet = null; renderSheet(); }
   if (document.activeElement && $("#main").contains(document.activeElement)) document.activeElement.blur();
@@ -1274,6 +1359,11 @@ function route() {
   if (y != null) window.scrollTo({ top: y });
 }
 addEventListener("hashchange", route);
+for (const t of ["pointermove", "pointerdown", "keydown"]) document.addEventListener(t, stir);
+document.addEventListener("visibilitychange", stayAwake);
+document.addEventListener("fullscreenchange", () => { if (ui.tv) render(); });
+// On a phone, full screen also turns it on its side, the shape of a TV.
+const goFull = () => document.documentElement.requestFullscreen?.().then(() => screen.orientation?.lock?.("landscape")).catch(() => { });
 $("#qr").addEventListener("click", ev => { if (ev.target.id === "qr") ev.target.close(); });
 $("#qr").addEventListener("close", () => { ui.qr = null; $("#qr").innerHTML = ""; });
 
@@ -1290,14 +1380,20 @@ function shown() {
     ids.forEach(id => seen.add(id));
     stats[ver] = { n: gs.length, st: Object.fromEntries(ids.map(id => [id, st[id]])), h: F7.h2h(gs), rec: F7.records(gs), tr: Object.fromEntries(ids.map(id => [id, F7.trend(gs, id).slice(-40).map(x => [x.avg, x.at])])) };
   }
-  return { v: 1, night, live: games.some(g => g.status === "active"), kinds, stats, games, track: settings().track, players: S.players.filter(p => seen.has(p.id)).map(p => ({ id: p.id, name: p.name, seat: seatOf(p.id) })) };
+  return { v: 1, night, all: true, mode: settings().mode, live: games.some(g => g.status === "active"), kinds, stats, games, track: settings().track, players: S.players.filter(p => seen.has(p.id)).map(p => ({ id: p.id, name: p.name, seat: seatOf(p.id) })) };
+}
+// The same, in two parts: what everyone sees, and the all-time figures (with the names only they need), which the
+// project passes on only while that's switched on.
+function shareOut() {
+  const { kinds, stats, players, ...v } = shown(), on = new Set(v.games.flatMap(g => g.ids)), s = settings();
+  return { shown: { ...v, all: false, kinds: [], stats: {}, players: players.filter(p => on.has(p.id)) }, more: { all: true, kinds, stats, players }, all: s.seeAll, self: s.self };
 }
 let shareT;
-function queueShare() { if (S.cloud && ready()) { clearTimeout(shareT); shareT = setTimeout(() => S.cloud.share(shown()), 200); } }
+function queueShare() { if (S.cloud && ready()) { clearTimeout(shareT); shareT = setTimeout(() => S.cloud.share(shareOut()), 200); } }
 
 /* ---------- the live scoreboard: what a scanned code opens ---------- */
 const liveGame = v => v?.games.find(g => g.status === "active");
-const link = (id, cls = "") => ui.tv ? `<span class="tvn">${esc(nm(id))}</span>` : `<a class="plink ${cls}" href="${playerHref(id)}">${esc(nm(id))}</a>`;
+const link = (id, cls = "") => ui.tv ? (!GUEST && active()?.ids.includes(id) ? `<button class="tvn rowb" data-act="enter" data-p="${esc(id)}">${esc(nm(id))}</button>` : `<span class="tvn">${esc(nm(id))}</span>`) : `<a class="plink ${cls}" href="${playerHref(id)}">${esc(nm(id))}</a>`;
 const tiles = xs => `<div class="tiles">${xs.map(([v, t, sub]) => `<div><b>${v ?? "–"}</b><span>${t}</span>${sub ? `<small>${sub}</small>` : ""}</div>`).join("")}</div>`;
 // Seven different cards in a fan, for when there's nothing to show.
 const fan = `<div class="fan" aria-hidden="true">${[3, 8, 12, 0, 11, 5, 7].map((n, i) => `<i style="--c:${NUM[n]};--i:${i - 3}">${n}</i>`).join("")}</div>`;
@@ -1310,7 +1406,7 @@ function liveBoard(g) {
     const e = d[id], rk = 1 + g.ids.filter(o => now(o) > now(id)).length, hits = hitsOn(d, id).map(o => ` <span class="tag bust">−15 from ${esc(nm(o))}</span>`).join("");
     const wait = need ? (!need[id] ? "Ahead for now" : !g.br && need[id] > F7.MOST[g.v ? "v" : "base"] ? "Can't win this round" : `Needs ${need[id]} to win`) : "Still in the round";
     return `<li class="lrow${rk === 1 && now(id) > 0 ? " first" : ""}${e?.f && !e.b ? " hot" : ""}" data-id="${esc(id)}" style="--c:${pColor(id)};--w:${Math.max(0, Math.min(100, (now(id) / g.target) * 100))}%">
-      <i class="lbar"></i><b class="lrk">${rk}</b><span class="lnm">${link(id)}${F7.dealer(g) === id ? `<span class="deal">Deals</span>` : ""}</span>
+      <i class="lbar"></i><b class="lrk">${rk}</b><span class="lnm">${link(id)}${canEnter() && id === me.pid ? `<span class="deal you">You</span>` : ""}${F7.dealer(g) === id ? `<span class="deal">Deals</span>` : ""}</span>
       <strong class="ltot" data-n="${now(id)}">${num(now(id))}</strong><span class="lst">${e ? entryTag(e) : `<span class="lwait">${wait}</span>`}${hits}</span></li>`;
   };
   return `<section class="board" aria-label="Game being played"><div class="bhead"><span class="onair">Live</span><h2>Round ${g.rounds.length + 1}</h2><p>Race to ${g.target}${g.v ? ` · ${verLabel(g)}` : ""}<br>${inn} of ${g.ids.length} scored</p></div>
@@ -1343,7 +1439,7 @@ function tonightPart(but) {
 function liveView() {
   const g = liveGame(S.view), over = S.games.filter(x => x.status === "done"), last = over[over.length - 1];
   if (!g && !last) return quiet("Shuffling…", "No game yet tonight. Leave this open and it starts by itself.");
-  if (g) return `<div class="cols"><div>${liveBoard(g)}${gameFacts(g)}</div><div>${raceChart(g)}${g.rounds.length ? `<details data-k="lr-${esc(g.id)}"><summary>Round by round</summary>${roundTable(g)}</details>` : ""}${tonightPart(null) || tonightPart(g)}</div></div>`;
+  if (g) return `${pickMe(g)}<div class="cols"><div>${liveBoard(g)}${gameFacts(g)}</div><div>${raceChart(g)}${g.rounds.length ? `<details data-k="lr-${esc(g.id)}"><summary>Round by round</summary>${roundTable(g)}</details>` : ""}${tonightPart(null) || tonightPart(g)}</div></div>${myBar(g)}`;
   return `<div class="cols"><div>${podium(last)}${gameFacts(last)}${raceChart(last)}<details data-k="lr-${esc(last.id)}"><summary>Round by round</summary>${roundTable(last)}</details></div><div>${tonightPart(last)}</div></div>`;
 }
 // One player: this game, tonight, then everything since the scorebook began.
@@ -1356,22 +1452,102 @@ function guestPlayer(p) {
     game = `<h3>This game</h3>${one([[num(tot), "Points", rk === 1 ? "In front" : `${gap} behind`], [ord(rk), "Place", `of ${g.ids.length}`], [es.length ? num(Math.round((tot / es.length) * 10) / 10) : null, "Average round"], [es.length ? num(Math.max(...es.map(x => x[1]))) : null, "Best round"], [n(x => x[0].b), "Busts"], [n(x => x[0].f && !x[0].b), "Flip 7s"]])}`;
   }
   const night = s?.games ? `<h3>Tonight</h3><p class="note">Finished games only.</p>${one([[s.wins, `${s.wins === 1 ? "Win" : "Wins"} of ${s.games}`], [`${s.beatPct}%`, "Opponents beaten"], ...(d.onePts ? [[num(s.avg), "Average round"], [num(s.bestRound), "Best round"]] : []), [s.busts, "Busts"], [s.flip7, "Flip 7s"]])}` : "";
-  return `<a class="btn" href="${GUEST.base}/${ui.back || ""}">← Back</a>${playerTitle(p)}${game}${night}<h3>All time</h3>${playerBody(p)}`;
+  return `<a class="btn" href="${GUEST.base}/${ui.back || ""}">← Back</a>${playerTitle(p)}${game}${night}${seesAll() ? `<h3>All time</h3>${playerBody(p)}` : game || night ? "" : `<p class="note">Nothing yet tonight.</p>`}`;
 }
-const guestView = () => (ui.tv ? tvView() : ui.who && pById(ui.who) ? guestPlayer(pById(ui.who)) : ui.tab === "stats" ? viewStats() : liveView());
+const guestView = () => (ui.tv ? tvView() : ui.who && pById(ui.who) ? guestPlayer(pById(ui.who)) : ui.tab === "stats" && seesAll() ? viewStats() : liveView());
+const seesAll = () => S.view.all !== false;
+
+/* ---------- someone who scanned, entering their own score ---------- */
+// Which player this phone is, and the last score it sent: { g: game, r: rounds before it, p: player, e: entry, n: its number once it's in }.
+const ME = lk("flip7-me");
+let me = {};
+if (GUEST) {
+  try { me = JSON.parse(localStorage.getItem(ME)) || {}; } catch { }
+  if (!me.id || me.ref !== GUEST.ref) me = { id: [...crypto.getRandomValues(new Uint8Array(16))].map(x => x.toString(16).padStart(2, "0")).join(""), ref: GUEST.ref };
+}
+const keepMe = () => { try { localStorage.setItem(ME, JSON.stringify(me)); } catch { } };
+const canEnter = () => !!GUEST && !ui.tv && !!S.view?.self && !S.view.tv;
+const myGame = () => { const g = canEnter() && me.pid && liveGame(S.view); return g && g.ids.includes(me.pid) ? g : null; };
+const mySent = g => (me.sent && me.sent.g === g.id && me.sent.r === g.rounds.length && me.sent.p === me.pid ? me.sent : null);
+function pickMe(g) {
+  if (!canEnter() || g.ids.includes(me.pid)) return "";
+  if (me.watch === GUEST.code) return `<button class="btn whob" data-act="watching">Playing? Enter your own score</button>`;
+  return `<section class="who"><h2>Which one are you?</h2><p class="note">Pick your name once, then send in your own score each round from this phone.</p>
+    <div class="row">${g.ids.map(id => `<button class="chip" data-act="iam" data-p="${esc(id)}" ${ui.sitting ? "disabled" : ""}>${esc(nm(id))}</button>`).join("")}<button class="btn" data-act="watching">Just watching</button></div></section>`;
+}
+function myBar(g) {
+  if (myGame() !== g) return "";
+  const had = g.draft?.[me.pid], m = mySent(g), fix = `<button class="btn" data-act="mine">Change it</button>`;
+  const not = `<button class="lk" data-act="iamnot">Not ${esc(nm(me.pid))}?</button>`, say = (a, b, c = "") => `<div class="mebar"><p><strong>${a}</strong> <span class="note">${b}</span></p>${c}</div>`;
+  if (had && !had.me) return say(`Your score: ${entryTag(had)}`, "The scorekeeper put this in. Ask them to change it.");
+  if (m && !(m.n && had?.me >= m.n)) return say(`Your score: ${entryTag(m.e)}`, m.n ? "Sent. Waiting for the scorekeeper's phone to pick it up." : m.slow ? "No connection. It sends itself when that's back." : "Sending…", fix);
+  if (had) return say(`Your score is in: ${entryTag(had)}`, "", fix);
+  return `<div class="mebar"><button class="go" data-act="mine">Enter your score, ${esc(nm(me.pid))}</button>${not}</div>`;
+}
+const NOPE = { off: "The scorekeeper has switched off entering your own score.", late: "That round is already saved. Ask the scorekeeper to fix your score.", theirs: "The scorekeeper has already put in your score. Ask them to change it.", bad: "That score didn't go through. Ask the scorekeeper to put it in." };
+async function sitAs(pid) {
+  const was = me.pid; let r = null;
+  if (ui.sitting) return;
+  if (!pid) { me.pid = null; me.sent = null; keepMe(); render(); cloud.sit(GUEST, me.id, null).catch(() => { }); return; }
+  ui.sitting = true; render();
+  try { r = await cloud.sit(GUEST, me.id, pid); } catch { }
+  ui.sitting = false;
+  if (r?.ok) { me.pid = pid; me.sent = null; keepMe(); } else { me.pid = was; toast(!r ? "That didn't go through. Check your connection." : r.why === "taken" ? `Another phone is already entering scores for ${nm(pid)}.` : NOPE[r.why] || NOPE.bad); }
+  render();
+}
+function sendScore(g, p, e) {
+  me.sent = { g: g.id, r: g.rounds.length, p, e, n: 0 }; keepMe();
+  closeSheet(); render(); deliver();
+}
+// One at a time, so an older score can't land on top of a newer one. No signal: it keeps trying.
+let sending = false, sendT;
+async function deliver() {
+  clearTimeout(sendT);
+  const m = me.sent; let r = null;
+  if (!m || m.n || sending) return;
+  sending = true;
+  try { r = await cloud.enter(GUEST, me.id, m); } catch { }
+  sending = false;
+  if (me.sent !== m) return deliver();
+  if (r?.ok) m.n = r.n;
+  else if (!r || r.why === "wait") { m.slow = !r; sendT = setTimeout(deliver, 4000); }
+  else {
+    me.sent = null;
+    if (r.why === "taken") { toast(`Another phone is already entering scores for ${nm(m.p)}.`); me.pid = null; } else if (r.why !== "old") toast(NOPE[r.why] || NOPE.bad);
+  }
+  keepMe(); render();
+}
+// A new copy of the night can mean the round has moved on without what's on this phone.
+function checkMine() {
+  const g = myGame(), sh = ui.sheet, m = me.sent;
+  if (sh && (!g || g.id !== sh.gid || g.rounds.length !== sh.len || (g.draft?.[sh.pid] && !g.draft[sh.pid].me))) { closeSheet(); toast(!canEnter() ? NOPE.off : "The scorekeeper has put in your score for that round."); }
+  if (m && S.view.self && !(g && mySent(g))) {
+    const x = gById(m.g)?.rounds[m.r]?.[m.p];
+    if (x && (x.s !== m.e.s || !!x.b !== !!m.e.b)) toast(`Round ${m.r + 1} was saved with ${x.b ? "a bust" : num(x.s)} for you, not ${m.e.b ? "a bust" : num(m.e.s)}. Ask the scorekeeper if that's wrong.`);
+    me.sent = null; keepMe();
+  }
+  if (me.sent && !me.sent.n) deliver();
+}
 
 /* ---------- the TV: one screen, read from the couch, nothing to scroll ---------- */
 const alone = html => (ui.tv ? `<div class="tvs alone"><h1 class="vh">Flip 7</h1>${html}</div>` : html);
-// The same code this TV was opened with, so people in the room can scan it off the screen.
-let tvQr = "";
-const tvCode = () => `<figure class="tvqr">${tvQr ||= qrSvg(location.origin + location.pathname + GUEST.base, true)}<figcaption>Scan to watch</figcaption></figure>`;
+// The code on the screen. A TV opened from a TV link shows an ordinary code worked out from its own; the
+// scorekeeper's phone asks for one; any other page shows the code it was opened with.
+let tvQr = {}, tvMine = null;
+const tvUrl = () => (GUEST ? (S.view.tv ? GUEST.scan && location.origin + location.pathname + GUEST.base.replace(GUEST.code, GUEST.scan) : location.origin + location.pathname + GUEST.base) : tvMine?.url);
+const tvCode = () => { const u = tvUrl(); if (!u) return ""; if (tvQr.u !== u) tvQr = { u, svg: qrSvg(u, true) }; return `<figure class="tvqr">${tvQr.svg}<figcaption>${S.view.self ? "Scan to play" : "Scan to watch"}</figcaption></figure>`; };
+async function needTvCode() {
+  if (!S.cloud || tvMine?.busy || tvMine?.until > Date.now()) return;
+  tvMine = { busy: true };
+  try { const r = await S.cloud.code(); tvMine = { url: cloud.link(S.cfg, r.code), until: r.until }; render(); } catch { setTimeout(() => { tvMine = null; if (ui.tv) render(); }, 15000); }
+}
 const tvFoot = xs => `<div class="tvfoot">${tiles(xs)}${tvCode()}</div>`;
 const tvTable = (cap, cols, rows) => `<table class="tvt" style="--n:${rows.length}"><caption class="vh">${cap}</caption><thead><tr><th scope="col"><span class="vh">Place</span></th><th scope="col"><span class="vh">Player</span></th>${cols.map(c => `<th scope="col">${c}</th>`).join("")}</tr></thead>
   <tbody>${rows.map(r => `<tr class="${r.rk === 1 ? "first" : ""}" style="--c:${pColor(r.id)}"><td><b>${r.rk}</b></td><th scope="row">${esc(nm(r.id))}</th>${r.v.map(v => (Array.isArray(v) ? `<td class="few">${v[0]}</td>` : `<td>${v}</td>`)).join("")}</tr>`).join("")}</tbody></table>`;
 // Records as tiles: the number, what it's for, whose it is.
 const recTiles = (r, keys) => keys.map(k => r[k] && [k === "bustiest" ? `${r[k].v}%` : num(r[k].v), { bigRound: "Biggest round", bigGame: "Highest game", streak: "Wins in a row", comeback: "Biggest comeback", fewest: "Fewest rounds", bustiest: "Busts most often", mostF7: "Most Flip 7s" }[k], esc(nm(r[k].id)) + ({ fewest: ", to reach 200", mostF7: ", in one game" }[k] || "")]).filter(Boolean);
 function tvTonight() {
-  const g = liveGame(S.view), over = S.games.filter(x => x.status === "done"), at = g || over[over.length - 1], d = tonightData();
+  const g = liveGame(S.view), over = S.view.games.filter(x => x.status === "done"), at = g || over[over.length - 1], d = tonightData();
   if (!at) return `<div class="tvwait">${quiet("Shuffling…", "The first game of the night shows up here by itself.")}${tvCode()}</div>`;
   let side;
   if (d.ids.length) {
@@ -1398,9 +1574,20 @@ function tvAll() {
     ${tvTable("All time", ["Wins", "Win rate", "Opponents beaten", ...(ver === "all" ? [] : ["Average round", "Bust rate"]), "Games"], rows)}</section>
   <div class="tvside"><h2>Records${kinds.length > 1 ? ` · ${VER[rv]}` : ""}</h2>${tiles(rt.slice(0, 4))}${tvFoot(rt.slice(4))}</div></div>`;
 }
-const tvTab = (id, sub, on, t) => `<a id="${id}" href="${esc(GUEST.base)}/${sub}"${on ? ` aria-current="page"` : ""}>${t}</a>`;
-const tvView = () => `<div class="tvs"><div class="tvbar"><h1 class="logo">FLIP 7</h1><nav class="tvtog" aria-label="What to show">${tvTab("tvn", "tv", ui.tab === "tv", "Tonight")}${tvTab("tva", "tv-all", ui.tab === "tvall", "All time")}</nav>
-  <div class="tvx">${document.fullscreenEnabled ? `<button data-act="full">Full screen</button>` : ""}<a href="${esc(GUEST.base)}/">Close TV view</a></div></div>${ui.tab === "tvall" ? tvAll() : tvTonight()}</div>`;
+const tvHref = sub => (GUEST ? `${GUEST.base}/${sub}` : "#" + (sub || "game"));
+const tvTab = (id, sub, on, t) => `<a id="${id}" href="${esc(tvHref(sub))}"${on ? ` aria-current="page"` : ""}>${t}</a>`;
+// On the scorekeeper's own phone the TV screen is worked from as well: save the round, start the next game.
+function tvNext() {
+  if (GUEST) return "";
+  const g = active(), over = S.view.games.filter(x => x.status === "done"), last = over[over.length - 1];
+  if (g) return g.ids.every(id => g.draft?.[id]) ? `<button class="tvsave" data-act="save">Save round ${g.rounds.length + 1}</button>` : "";
+  return last ? `<button class="tvsave" data-act="rematch" data-g="${esc(last.id)}">Play again</button>` : "";
+}
+function tvView() {
+  const all = ui.tab === "tvall" && seesAll(), next = tvNext();
+  return `<div class="tvs"><div class="tvbar"><h1 class="logo">FLIP 7</h1><nav class="tvtog" aria-label="What to show">${tvTab("tvn", "tv", !all, "Tonight")}${seesAll() ? tvTab("tva", "tv-all", all, "All time") : ""}</nav>
+  <div class="tvx">${next}${document.fullscreenEnabled && !document.fullscreenElement && !next ? `<button data-act="full">Full screen</button>` : ""}<a href="${esc(tvHref(""))}">Close TV view</a></div></div>${all ? tvAll() : tvTonight()}</div>`;
+}
 // A TV left on all night shouldn't go to sleep, and nobody wants a mouse pointer sitting on the scores.
 let awake = null, idleT;
 async function stayAwake() {
@@ -1410,7 +1597,7 @@ async function stayAwake() {
 function stir() { document.body.classList.remove("idle"); clearTimeout(idleT); idleT = setTimeout(() => document.body.classList.toggle("idle", !!ui.tv), 5000); }
 function tvKeys(ev) {
   if (!ui.tv || ev.ctrlKey || ev.metaKey || ev.altKey || !["ArrowLeft", "ArrowRight"].includes(ev.key)) return false;
-  ev.preventDefault(); location.hash = `${GUEST.base}/${ev.key === "ArrowLeft" ? "tv" : "tv-all"}`; return true;
+  ev.preventDefault(); location.hash = tvHref(ev.key === "ArrowLeft" ? "tv" : "tv-all"); return true;
 }
 
 const still = () => matchMedia("(prefers-reduced-motion:reduce)").matches;
@@ -1429,10 +1616,16 @@ function news(a, b) {
   // Coming back after a while away: only how it ended matters.
   return out.length > 8 ? out.filter(x => x.k === "win") : out;
 }
+function celebrate(before, was) {
+  const list = before ? news(before, S.view) : [];
+  moveRows(was, list);
+  say(list.filter(x => ["f7", "win", "lead", "new"].includes(x.k)));
+}
 const shout = { queue: [], on: false };
+// Held back while a score is being put in, so nothing flies across the cards.
 function say(list) { shout.queue.push(...list); if (!shout.on) nextShout(); }
 function nextShout() {
-  const m = shout.queue.shift(), el = $("#shout");
+  const m = ui.sheet ? null : shout.queue.shift(), el = $("#shout");
   shout.on = !!m; el.className = m ? "on " + m.k : ""; el.innerHTML = "";
   if (!m) return;
   const who = m.id ? esc(nm(m.id)) : "";
@@ -1474,23 +1667,22 @@ function moveRows(was, hits) {
 function startGuest() {
   document.body.classList.add("guest"); document.title = "Flip 7, live";
   $(".brand span").innerHTML = "Live<br>scoreboard";
-  $("nav").innerHTML = `<a href="${esc(GUEST.base)}/" data-tab="game">Live</a><a href="${esc(GUEST.base)}/stats" data-tab="stats">All time</a><a href="${esc(GUEST.base)}/tv" data-tab="tv" class="tvnav">TV view</a>`;
+  const tabs = all => `<a href="${esc(GUEST.base)}/" data-tab="game">Live</a>${all ? `<a href="${esc(GUEST.base)}/stats" data-tab="stats">All time</a>` : ""}<a href="${esc(GUEST.base)}/tv" data-tab="tv" class="tvnav">TV view</a>`;
+  let had = true; $("nav").innerHTML = tabs(had);
   S.store = null; route();
-  for (const t of ["pointermove", "pointerdown", "keydown"]) document.addEventListener(t, stir);
-  document.addEventListener("visibilitychange", stayAwake);
   const net = $("#net"), main = $("#main");
   main.innerHTML = alone(`<p class="wait">Finding the game…</p>`);
   cloud.watch(GUEST, v => {
     if (!v) { S.view = null; main.innerHTML = alone(quiet("Nothing here yet", "The scorekeeper's phone hasn't sent anything yet. Leave this open.")); return; }
     const before = S.view, was = rowsNow();
-    S.view = v; S.players = v.players.map(p => ({ ...p, hidden: false })); S.games = v.games; S.settings = { track: v.track };
-    const list = before ? news(before, v) : [];
-    render(); moveRows(was, list);
-    say(list.filter(x => ["f7", "win", "lead", "new"].includes(x.k)));
+    S.view = v; S.players = v.players.map(p => ({ ...p, hidden: false })); S.games = v.games; S.settings = { track: v.track, mode: v.mode || "cards" };
+    if (seesAll() !== had) { had = seesAll(); $("nav").innerHTML = tabs(had); }
+    if (v.tv && !GUEST.scan) cloud.scanCode(GUEST.code).then(c => { GUEST.scan = c; render(); });
+    render(); celebrate(before, was); checkMine();
   }, st => {
     net.innerHTML = st === "off" ? `<p><strong>Lost the connection.</strong> Trying again. Scores may be behind.</p>` : "";
-    if (st === "old") { S.view = null; document.body.classList.add("over"); main.innerHTML = alone(quiet("This code has stopped working", ui.tv ? "Codes last until 4 AM. Open a new TV link from the scorekeeper's phone." : "Codes last until 4 AM. Ask the scorekeeper to show you a new one, then scan it.")); }
-  });
+    if (st === "old") { if (ui.sheet) closeSheet(); S.view = null; document.body.classList.add("over"); main.innerHTML = alone(quiet("This code has stopped working", ui.tv ? "Codes last until 4 AM. Open a new TV link from the scorekeeper's phone." : "Codes last until 4 AM. Ask the scorekeeper to show you a new one, then scan it.")); }
+  }, () => ui.tv);
 }
 
 /* ---------- start ---------- */
@@ -1526,7 +1718,7 @@ const HOT = "flip7-hot";
 let hot = null;
 if (!GUEST) {
   try { hot = JSON.parse(sessionStorage.getItem(HOT) || "null"); sessionStorage.removeItem(HOT); } catch { }
-  document.addEventListener("visibilitychange", () => { try { document.hidden ? sessionStorage.setItem(HOT, JSON.stringify({ tab: ui.who ? "player-" + encodeURIComponent(ui.who) : ui.tab, ui: Object.fromEntries(KEEP.map(k => [k, ui[k]])), sheet: ui.sheet })) : sessionStorage.removeItem(HOT); } catch { } });
+  document.addEventListener("visibilitychange", () => { try { document.hidden ? sessionStorage.setItem(HOT, JSON.stringify({ tab: ui.who ? "player-" + encodeURIComponent(ui.who) : ui.tab === "tvall" ? "tv-all" : ui.tab, ui: Object.fromEntries(KEEP.map(k => [k, ui[k]])), sheet: ui.sheet })) : sessionStorage.removeItem(HOT); } catch { } });
   if (location.protocol === "https:") navigator.serviceWorker?.register("sw.js").catch(() => { });
 }
 start(hot);

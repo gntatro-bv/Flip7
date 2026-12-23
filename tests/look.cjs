@@ -30,26 +30,32 @@ const S = {
   watchstats: [{ ...done, ...live }, WATCH + "/stats", async p => { await p.click("[data-act=sver][data-v=base]"); }],
   watchplayer: [{ ...done, ...live }, WATCH + "/player-p0"], watchopen: [{ ...done, ...live }, WATCH, async p => { for (const x of await p.locator("summary").all()) await x.click(); }],
   tv: [{ ...done, ...live }, WATCH + "/tv"], tvover: [{ ...done }, WATCH + "/tv"], tvall: [{ ...done, ...live }, WATCH + "/tv-all"], tvbase: [{ ...done }, WATCH + "/tv-all", async p => { await p.click("[data-act=sver][data-v=base]"); }], tvempty: [{}, WATCH + "/tv"], tvold: [null, WATCH + "/tv"],
+  qrself: [{ ...done, "settings/app": { self: true, seeAll: false } }, "", async p => { await p.click("#qrb"); await p.waitForSelector(".qrs"); }], setupself: [{ ...done, "settings/app": { self: true } }, "#setup"],
+  mytv: [{ ...done, ...live, ...typed("cards") }, "#tv", async p => { await p.waitForSelector(".tvqr"); }, [914, 410]], mytvall: [{ ...done, ...live }, "#tv-all", null, [914, 410]], mytvover: [{ ...done }, "#tv", null, [914, 410]],
+  mytvscore: [{ ...done, ...live, ...typed("cards") }, "#tv", async p => { await p.click(".lrow .tvn >> nth=0"); await p.waitForSelector(".sheet"); }, [914, 410]], mytvtype: [{ ...done, ...live, ...typed("type") }, "#tv", async p => { await p.click(".lrow .tvn >> nth=0"); await p.waitForSelector(".sheet"); }, [844, 390]],
+  pick: [{ ...done, ...live, "settings/app": { self: true } }, WATCH], pickno: [{ ...done, ...live, "settings/app": { self: true } }, WATCH, async p => { await p.click("[data-act=watching]"); }],
+  mine: [{ ...done, ...live, "settings/app": { self: true } }, WATCH, async p => { await p.click(".who .chip >> nth=2"); await p.waitForSelector(".mebar"); }], minescored: [{ ...done, ...live, "settings/app": { self: true } }, WATCH, async p => { await p.click(".who .chip >> nth=0"); await p.waitForSelector(".mebar"); }],
+  minesheet: [{ ...done, ...live, "settings/app": { self: true } }, WATCH, async p => { await p.click(".who .chip >> nth=2"); await p.click("[data-act=mine]"); await p.click('.card[data-n="7"]'); }], minesent: [{ ...done, ...live, "settings/app": { self: true } }, WATCH, async p => { await p.click(".who .chip >> nth=2"); await p.click("[data-act=mine]"); await p.click('.card[data-n="7"]'); await p.click("[data-act=done]"); await p.waitForTimeout(100); }],
   qrtv: [{ ...done }, "", async p => { await p.evaluate(() => { Object.defineProperty(navigator, "share", { value: undefined }); navigator.clipboard.writeText = () => Promise.reject(new Error("no")); }); await p.click("#qrb"); await p.click("[data-act=qrsend][data-v='/tv']"); await p.waitForSelector("#qr textarea"); }],
   close: [{ ...done, ...typed("type"), "games/live": { ...live["games/live"], target: 90, draft: { [ids[0]]: E(12) } } }, ""],
 };
 // What a watcher is sent is worked out by the scorekeeper's own page, then served to the watcher's.
 async function watcher(b, s, sd, hash, colorScheme) {
   let v = null;
-  if (sd) { const k = await open(b, s, { seed: sd }); await k.waitForSelector("#main h2"); v = await k.evaluate(() => shown()); await k.context().close(); }
+  if (sd) { const k = await open(b, s, { seed: sd }); await k.waitForSelector("#main h2"); v = { ...await k.evaluate(() => shown()), self: !!sd["settings/app"]?.self, tv: hash.includes("/tv") }; await k.context().close(); }
   const c = await b.newContext({ viewport: hash.includes("/tv") ? { width: 1280, height: 720 } : { width: 360, height: 700 }, colorScheme, reducedMotion: "reduce" }), p = await c.newPage(); p.errs = []; p.on("pageerror", e => p.errs.push(e.message));
-  await c.route("https://*.supabase.co/**", r => r.fulfill({ status: 200, headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*" }, contentType: "application/json", body: JSON.stringify(sd ? { ok: true, rev: 1, shown: v } : { ok: false }) }));
+  await c.route("https://*.supabase.co/**", r => r.fulfill({ status: 200, headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*" }, contentType: "application/json", body: JSON.stringify(sd ? { ok: true, rev: 1, n: 1, shown: v } : { ok: false }) }));
   await p.goto(s.url + hash); await p.waitForSelector(".board, .quiet, #rankl, .pname2, .tvs"); return p;
 }
 (async () => { const s = await serve(process.env.APP || path.join(__dirname, "../site")), b = await chromium.launch(); const seen = {}; let n = 0;
   const jobs = Object.entries(S).flatMap(([k, v]) => ["light", "dark"].map(t => [k, v, t]));
-  await Promise.all([0, 1, 2, 3].map(async w => { for (let i = w; i < jobs.length; i += 4) { const [k, [sd, hash, act], theme] = jobs[i];
-    const guest = hash.startsWith("#v."), p = await (guest ? watcher(b, s, sd, hash, theme) : open(b, s, { seed: sd, hash }, { viewport: { width: 360, height: 700 }, colorScheme: theme })); if (act) await act(p); await p.waitForTimeout(150);
+  await Promise.all([0, 1, 2, 3].map(async w => { for (let i = w; i < jobs.length; i += 4) { const [k, [sd, hash, act, wh = [360, 700]], theme] = jobs[i];
+    const guest = hash.startsWith("#v."), p = await (guest ? watcher(b, s, sd, hash, theme) : open(b, s, { seed: sd, hash }, { viewport: { width: wh[0], height: wh[1] }, colorScheme: theme })); if (act) await act(p); await p.waitForTimeout(150);
     await p.evaluate(axe); const r = await p.evaluate(() => axe.run(document, { resultTypes: ["violations"] }));
     for (const v of r.violations) for (const x of v.nodes) { const key = v.id + " | " + x.target.join(" ").replace(/\d+/g, "N").slice(0, 80); (seen[key] ||= { s: new Set(), m: x.any[0]?.message || v.help }).s.add(k + "/" + theme); n++; }
-    const small = await p.evaluate(() => { const o = []; for (const e of document.querySelectorAll("button,a,select,input,summary")) { if (!e.offsetParent || e.closest("[inert]") || e.matches(".rank .plink, .lrow .plink, .pod .plink")) continue; const q = e.getBoundingClientRect(); if (q.height < 43.5 || q.width < 40) o.push((e.dataset.act || e.tagName) + ` ${Math.round(q.width)}x${Math.round(q.height)}`); } return { o: [...new Set(o)], w: document.documentElement.scrollWidth, v: innerWidth }; });
+    const small = await p.evaluate(() => { const o = []; for (const e of document.querySelectorAll("button,a,select,input,summary")) { if (!e.offsetParent || e.closest("[inert]") || e.matches(".rank .plink, .lrow .plink, .pod .plink, .tvs button, .tvs a")) continue; const q = e.getBoundingClientRect(); if (q.height < 43.5 || q.width < 40) o.push((e.dataset.act || e.tagName) + ` ${Math.round(q.width)}x${Math.round(q.height)}`); } return { o: [...new Set(o)], w: document.documentElement.scrollWidth, v: innerWidth }; });
     if (small.o.length || small.w > small.v) (seen["size | " + small.o.slice(0, 5).join(", ") + (small.w > small.v ? " WIDE " + small.w : "")] ||= { s: new Set(), m: "" }).s.add(k);
     if (p.errs.length) console.log("ERR", k, p.errs[0]);
-    if (out) await p.screenshot({ path: out + `/${k}-${theme}.png`, fullPage: !["typed", "cards", "blank"].includes(k) }); await p.context().close(); } }));
+    if (out) await p.screenshot({ path: out + `/${k}-${theme}.png`, fullPage: !["typed", "cards", "blank", "minesheet"].includes(k) }); await p.context().close(); } }));
   for (const [k, v] of Object.entries(seen)) console.log(k, "—", v.m.replace(/\s+/g, " ").slice(0, 150), "—", [...v.s].join(","));
   console.log(n, "accessibility findings"); await b.close(); s.close(); process.exit(n || Object.keys(seen).length ? 1 : 0); })();

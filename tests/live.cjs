@@ -1,36 +1,11 @@
 // The whole thing against a real Postgres and PostgREST (see server.sh): setting up, scoring, scanning, watching,
 // losing the connection and changing phones. Needs REST (its address), PG (psql connection flags) and jsqr + pngjs.
-const { serve, players, game, E, B, chromium } = require("./kit.cjs"), assert = require("assert"), path = require("path"), { execFileSync } = require("child_process");
-const REST = process.env.REST, PG = process.env.PG.split(" "), REF = "abcdefghijabcdefghij", KEY = "sb_publishable_testtesttesttesttest_12345678";
-const sql = (q, file) => execFileSync("psql", [...PG, "-v", "ON_ERROR_STOP=1", "-qAt", "-c", q].slice(0, file ? -2 : undefined), { input: file ? q : undefined, encoding: "utf8" }).trim();
-const rpc = async (fn, a) => (await fetch(`${REST}/rpc/${fn}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(a) })).json();
-const net = { down: new Set(), seen: [] };
-async function phone(b, name, o = {}) {
-  const c = await b.newContext({ viewport: { width: 390, height: 800 }, permissions: ["clipboard-read", "clipboard-write"], ...o }), p = await c.newPage();
-  p.errs = []; p.on("pageerror", e => p.errs.push(e.message)); p.on("console", m => { if (/Content Security|CSP/i.test(m.text())) p.errs.push(m.text()); });
-  // Watchers look every 4 or 12 seconds. The test needn't sit through that; nothing else is changed.
-  await c.route("**/cloud.js", r => r.fulfill({ contentType: "text/javascript", body: require("fs").readFileSync(path.join(__dirname, "../site/cloud.js"), "utf8").replace("live ? 4000 : 12000", "live ? 700 : 1200") }));
-  // Supabase's front door: checks the key, then hands the call to PostgREST.
-  await c.route("https://*.supabase.co/**", async r => {
-    if (net.down.has(name)) return r.abort();
-    const q = r.request(), cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" };
-    if (q.method() === "OPTIONS") return r.fulfill({ status: 204, headers: cors });
-    if (q.headers().apikey !== KEY) return r.fulfill({ status: 401, headers: cors, body: '{"message":"Invalid API key"}' });
-    const x = await fetch(REST + new URL(q.url()).pathname.replace("/rest/v1", ""), { method: "POST", headers: { "content-type": "application/json" }, body: q.postData() }), t = await x.text();
-    net.seen.push({ name, fn: q.url().split("/").pop(), len: t.length, body: t }); await r.fulfill({ status: x.status, headers: { ...cors, "content-type": "application/json" }, body: t });
-  });
-  return p;
-}
-const step = async (n, f) => { const t = Date.now(); await f(); console.log("ok  ", n, `(${((Date.now() - t) / 1000).toFixed(1)}s)`); };
-const type = async (p, i, v) => { await p.click(`.prow >> nth=${i}`); if (v === "B") await p.click("[data-act=sbust]"); else { for (const k of String(v).replace("F", "")) await p.click(`[data-act=key][data-k="${k}"]`); if (String(v).endsWith("F")) await p.click("[data-act=sf7]"); } await p.click("[data-act=done]"); if (await p.locator(".sheet").count()) await p.click(".sheet .x"); };
-const round = async (p, ...vs) => { for (let i = 0; i < vs.length; i++) await type(p, i, vs[i]); await p.click("[data-act=save]"); };
-const scan = async p => { const { PNG } = require("pngjs"), img = PNG.sync.read(await p.locator(".qcard").screenshot()); return require("jsqr")(new Uint8ClampedArray(img.data), img.width, img.height)?.data; };
-const saved = like => +sql(`select count(*) from flip7.docs where path like '${like}' and body is not null`);
-const until = async (f, ms = 9000) => { const t = Date.now(); for (;;) { try { if (await f()) return; } catch { } if (Date.now() - t > ms) throw new Error("never happened: " + f); await new Promise(r => setTimeout(r, 100)); } };
+const { serve, players, game, E, B, chromium } = require("./kit.cjs"), assert = require("assert"), path = require("path");
+const { REST, REF, KEY, sql, rpc, net, phone, step, type, round, scan, saved, until, wipe } = require("./net.cjs");
 (async () => {
   const s = await serve(path.join(__dirname, "../site")), b = await chromium.launch(); let bad = 0;
   try {
-    sql("drop schema if exists flip7 cascade; drop function if exists public.f7_sync, public.f7_put, public.f7_share, public.f7_newcode, public.f7_stopcodes, public.f7_view; notify pgrst, 'reload schema'");
+    wipe();
     const own = await phone(b, "owner"); let script, link1, link2, w1, w2;
     await step("keeps score with nothing connected, and says so", async () => {
       await own.goto(s.url); for (const n of ["Ann", "Ben", "Cal"]) { await own.fill("#newname", n); await own.press("#newname", "Enter"); }
@@ -53,12 +28,12 @@ const until = async (f, ms = 9000) => { const t = Date.now(); for (;;) { try { i
     });
     await step("every opening is a new random code that really scans", async () => {
       await own.click("#qrb"); await own.waitForSelector(".qrs"); link1 = await scan(own); assert.ok(link1?.startsWith(s.url.replace("index.html", "") ), "scanned: " + link1); await own.click("[data-act=qrclose]"); await own.click("#qrb"); await own.waitForSelector(".qrs"); link2 = await scan(own); await own.click("[data-act=qrclose]");
-      assert.ok(link2 && link1 !== link2); console.log("      link is", link1.length, "characters"); assert.equal(+sql("select count(*) from flip7.codes"), 2); assert.equal(+sql(`select count(*) from flip7.codes where code_hash = '${link1.split(".").at(-2)}'`), 0, "codes are kept hashed");
+      assert.ok(link2 && link1 !== link2); console.log("      link is", link1.length, "characters"); assert.equal(+sql("select count(*) from flip7.codes where not tv"), 4); assert.equal(+sql(`select count(*) from flip7.codes where code_hash = '${link1.split(".").at(-2)}'`), 0, "codes are kept hashed");
     });
     let tv; const share = async (p, k) => { await p.evaluate(() => Object.defineProperty(navigator, "share", { value: undefined, configurable: true })); await p.click("#qrb"); await p.click(`[data-act=qrsend][data-v="${k}"]`); await until(async () => /Copied/.test(await p.textContent(`[data-act=qrsend][data-v="${k}"]`))); const t = await p.evaluate(() => navigator.clipboard.readText()); await p.click("[data-act=qrclose]"); return t; };
     await step("the TV link opens the TV screen, whose own code opens the ordinary page", async () => {
       const url = await share(own, "/tv"), plain = await share(own, ""); assert.match(url, /\/tv$/); assert.doesNotMatch(plain, /tv/); tv = await phone(b, "tv", { viewport: { width: 1280, height: 720 } }); await tv.goto(url); await tv.waitForSelector(".tvst .board.won"); assert.match(await tv.innerText(".board"), /Ann won!/i);
-      const { PNG } = require("pngjs"), img = PNG.sync.read(await tv.locator(".tvqr").screenshot()); assert.equal(require("jsqr")(new Uint8ClampedArray(img.data), img.width, img.height)?.data, url.replace(/\/tv$/, ""));
+      const { PNG } = require("pngjs"), img = PNG.sync.read(await tv.locator(".tvqr").screenshot()); const on = require("jsqr")(new Uint8ClampedArray(img.data), img.width, img.height)?.data; assert.ok(on && on !== url.replace(/\/tv$/, ""), "the TV shows its own code"); assert.equal((await rpc("f7_view", { p_code: on.split(".").at(-2) })).shown.tv, false);
     });
     await step("both codes open the live page, with nothing to change a score", async () => {
       w1 = await phone(b, "w1"); w2 = await phone(b, "w2", { viewport: { width: 1280, height: 800 } }); await w1.goto(link1); await w2.goto(link2);
@@ -79,12 +54,12 @@ const until = async (f, ms = 9000) => { const t = Date.now(); for (;;) { try { i
     });
     await step("a watcher's copy never holds an older game", async () => {
       const g = { id: "oldgame", created: Date.now() - 9 * 864e5, target: 200, ids: ["x1", "x2"], rounds: [{ x1: { s: 177 }, x2: { s: 20 } }, { x1: { s: 61 }, x2: { s: 3 } }], draft: {}, status: "done", winners: ["x1"] };
-      await own.click("nav >> text=Setup"); await own.fill("#paste", "FLIP7 " + JSON.stringify({ players: { x1: { name: "Zed", created: 5 }, x2: { name: "ann", created: 6 } }, games: { oldgame: g } })); await own.click("[data-act=bring]"); assert.match(await own.textContent("#toast"), /Added 1 game and 1 player/); await until(() => /Zed/.test(sql("select shown from flip7.book")));
-      const v = JSON.parse(sql("select shown from flip7.book")); assert.ok(!v.games.some(x => x.id === "oldgame")); assert.equal(v.stats.base.n, 3); assert.equal(Object.values(v.stats.base.st).find(x => x.bestRound === 177).wins, 1); await w1.click("nav >> text=All time"); await until(async () => /Zed/.test(await w1.innerText("#main")), 14000);
+      await own.click("nav >> text=Setup"); await own.fill("#paste", "FLIP7 " + JSON.stringify({ players: { x1: { name: "Zed", created: 5 }, x2: { name: "ann", created: 6 } }, games: { oldgame: g } })); await own.click("[data-act=bring]"); assert.match(await own.textContent("#toast"), /Added 1 game and 1 player/); await until(() => /Zed/.test(sql("select more from flip7.book")));
+      const v = JSON.parse(sql("select shown || more from flip7.book")); assert.ok(!v.games.some(x => x.id === "oldgame")); assert.equal(v.stats.base.n, 3); assert.equal(Object.values(v.stats.base.st).find(x => x.bestRound === 177).wins, 1); await w1.click("nav >> text=All time"); await until(async () => /Zed/.test(await w1.innerText("#main")), 14000);
     });
     await step("a code can't be used to read or change the scorebook", async () => {
-      const code = link1.split(".").at(-2); for (const k of [code, KEY, "", null]) { assert.equal((await rpc("f7_sync", { p_key: k, p_since: 0 })).ok, false); assert.equal((await rpc("f7_put", { p_key: k, p_path: "players/x1", p_body: { name: "hacked" }, p_u: 9e15 })).ok, false); assert.equal((await rpc("f7_share", { p_key: k, p_shown: {} })).ok, false); assert.equal((await rpc("f7_newcode", { p_key: k })).ok, false); assert.equal((await rpc("f7_stopcodes", { p_key: k })).ok, false); }
-      assert.equal((await rpc("f7_view", { p_code: code.replace(/.$/, c => (c === "0" ? "1" : "0")) })).ok, false); assert.ok((await fetch(REST + "/docs")).status >= 400); assert.equal(+sql("select count(*) from flip7.codes"), 4);
+      const code = link1.split(".").at(-2); for (const k of [code, KEY, "", null]) { assert.equal((await rpc("f7_sync", { p_key: k, p_since: 0 })).ok, false); assert.equal((await rpc("f7_put", { p_key: k, p_path: "players/x1", p_body: { name: "hacked" }, p_u: 9e15 })).ok, false); assert.equal((await rpc("f7_share", { p_key: k, p_shown: {} })).ok, false); assert.equal((await rpc("f7_newcode", { p_key: k })).ok, false); assert.equal((await rpc("f7_stopcodes", { p_key: k })).ok, false); assert.equal((await rpc("f7_inbox", { p_key: k })).ok, false); }
+      assert.equal((await rpc("f7_view", { p_code: code.replace(/.$/, c => (c === "0" ? "1" : "0")) })).ok, false); assert.ok((await fetch(REST + "/docs")).status >= 400); assert.equal((await rpc("f7_inbox", { p_key: code })).ok, false);
     });
     await step("no signal: scoring goes on, even after closing the page, and catches up", async () => {
       net.down.add("owner"); await own.click("nav >> text=Game"); await own.click("[data-act=rematch]"); await round(own, 11, 22, 33); await own.waitForTimeout(300); await own.reload(); await own.waitForSelector(".prow", { timeout: 6000 }); assert.match(await own.innerText(".rank"), /33/); await round(own, 1, 2, 3); await own.click("#qrb"); await until(async () => /needs a connection/.test(await own.textContent("#qr"))); await own.click("[data-act=qrclose]");

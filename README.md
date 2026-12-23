@@ -20,13 +20,24 @@ Free Supabase projects pause after about a week without use. Open the project in
 
 ## On a TV
 
-Press the code button and choose **Send a TV link**, then open that link in the TV's browser, or on a laptop plugged into the TV. It has two screens, **Tonight** and **All time**. Switch with the buttons at the top or the left and right arrow keys. It updates by itself, keeps the screen awake where the browser allows it, and shows a code for people to scan. Like the codes, the link stops at 4 AM.
+**From the scorekeeper's phone.** Cast the phone's screen to the TV, press the code button and choose **Open the TV screen**. Turn the phone on its side. Tap a name to put in a score, and the save button appears when everyone's is in, so you never have to leave the screen. Casting shows whatever is on the phone, so switching to another app shows that instead. This works without Supabase too.
+
+**From a computer.** Choose **Send a TV link**, open it in Chrome on the computer and cast that tab. The scorekeeper's phone stays free. The same link works in a TV's own browser, on a laptop plugged into the TV, or on a spare phone or tablet you cast.
+
+There are two views, **Tonight** and **All time**, and it stays on one until you change it, with the buttons at the top or the left and right arrow keys. It updates by itself, keeps the screen awake where the browser allows it, and shows a code for people to scan. Like the codes, a TV link stops at 4 AM.
+
+## Letting people enter their own score
+
+Off until you switch it on, with the code or in Setup. Each person scans, picks their name once, and sends in their score each round from their own phone. Two phones can't enter for the same name. Scores land in your round marked "from their phone". You still save the round, you can change any score, and one you've put in yourself is never replaced.
+
+If you ran the setup script before this was added, the app asks you to copy it and run it once more. Your games stay.
 
 ## Who can see what
 
 - The page and its code are public. Your players and scores aren't in here.
 - Only the phone that made the setup script can change scores. Its key never leaves the phone except in requests to your own project, and the project keeps only a hash of it.
-- Someone with a code sees tonight's games, players' first names as you typed them, and all-time stats. They aren't sent earlier games, and they can't change anything.
+- Someone with a code sees tonight's games and players' names as you typed them. They also see all-time stats, unless you switch **Show them all-time stats** off; then the project doesn't send them. A TV link always gets both.
+- They aren't sent earlier games, and they can't change anything. If you let people enter their own score, they can send in one score for the round being played, for the name they picked. The project checks that, and your phone works the score out again from the cards.
 - **Stop all codes** in Setup cuts off everyone watching.
 
 ## Working on it
@@ -41,7 +52,7 @@ Plain files in `site/`, no build step. Pushing to `main` puts it online.
 | `site/setup.sql` | The script Setup hands out |
 | `site/sw.js` | Opening with no signal |
 
-The tests need Playwright (`bugs`, `new`, `saves`, `ideas`, `leave`, `monkey`, `e2e`, `offline`), plus `axe-core` for `look`. `live.cjs` runs the whole thing against a real Postgres and PostgREST, started by `tests/server.sh`; it and `tv` also need `jsqr` and `pngjs`. `logic` and `crosscheck` need only Node.
+The tests need Playwright (`bugs`, `new`, `saves`, `ideas`, `leave`, `monkey`, `e2e`, `offline`), plus `axe-core` for `look`. `live.cjs` and `join.cjs` run the whole thing against a real Postgres and PostgREST, started by `tests/server.sh`; they and `tv` also need `jsqr` and `pngjs`. `logic` and `crosscheck` need only Node.
 
 ## Credits
 

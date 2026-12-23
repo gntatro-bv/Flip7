@@ -1,6 +1,7 @@
 // The scorebook's home online: a Supabase project of the scorekeeper's own.
 // Everything goes through the f7_ functions in setup.sql. The scorekeeper's phone holds a random key that
-// lets it read and save; a QR code holds a random code that only lets a page look, until 4 AM.
+// lets it read and save; a QR code holds a random code that lets a page look until 4 AM, and send in its own
+// player's score if the scorekeeper has switched that on.
 (function (root) {
 "use strict";
 const CFG = "flip7-cloud", CACHE = "flip7-cache";
@@ -66,6 +67,7 @@ function db(cfg) {
   // Every saved thing is also kept here, so the scorebook opens with no signal, or while the project is asleep.
   const c = old?.ref === cfg.ref ? old : { ref: cfg.ref, rev: 0, docs: {}, synced: false };
   let fresh = false, lost = false, running = null, want = null, sent = null, sharing = false;
+  let box = null, boxT, boxing = false, got = [];
   const subs = [];
   const fire = paths => { for (const s of subs) if (!paths || paths.some(p => p === s.path || p.startsWith(s.path + "/"))) s.run(); };
   const open = () => { if (!fresh) { fresh = true; fire(); } };
@@ -91,10 +93,12 @@ function db(cfg) {
       if (b) c.docs[p] = b; else delete c.docs[p];
       hit.push(p);
     }
-    c.rev = r.rev; c.synced = true;
+    // Which setup script the project has run. The first one had no way to switch these things on and off.
+    const ver = r.ver || 1, newer = c.ver !== ver;
+    c.rev = r.rev; c.synced = true; c.ver = ver;
     set(CACHE, c);
-    if (!fresh) open(); else if (hit.length) fire(hit);
-    push();
+    if (!fresh) open(); else if (newer) fire(); else if (hit.length) fire(hit);
+    push(); checkBox();
   }
   async function write(path, body) {
     // Always later than the copy it replaces, so a phone clock that was set back can't make a save look old.
@@ -107,13 +111,24 @@ function db(cfg) {
     set(CACHE, c); fire([path]);
   }
   async function push() {
-    if (sharing || want == null || want === sent || lost) return;
+    const mark = want + c.ver;
+    if (sharing || want == null || !c.ver || mark === sent || lost) return;
     sharing = true;
-    const w = want;
+    const { shown, more, all, self } = JSON.parse(want);
     let ok = false;
-    try { ok = (await call(cfg, "f7_share", { p_key: cfg.owner, p_shown: JSON.parse(w) })).ok; if (ok) sent = w; } catch { }
+    try { ok = (await call(cfg, "f7_share", c.ver > 1 ? { p_key: cfg.owner, p_shown: shown, p_more: more, p_all: all, p_self: self } : { p_key: cfg.owner, p_shown: all ? { ...shown, ...more } : shown })).ok; if (ok) sent = mark; } catch { }
     sharing = false;
-    if (want !== sent) setTimeout(push, ok ? 0 : 15000);
+    if (want + c.ver !== sent) setTimeout(push, ok ? 0 : 15000);
+  }
+  // Scores people send in themselves, while someone is waiting for them. The ones taken are cleared next time round,
+  // by when they're saved on this phone.
+  async function checkBox() {
+    clearTimeout(boxT);
+    if (!box || boxing || lost || document.hidden || !(c.ver > 1)) return;
+    boxing = true;
+    try { const r = await call(cfg, "f7_inbox", { p_key: cfg.owner, p_done: got }); if (r.ok) got = box ? box(r.rows) : []; } catch { }
+    boxing = false;
+    if (box) boxT = setTimeout(checkBox, got.length ? 400 : 3000);
   }
   const listen = (path, make) => ({
     onSnapshot(next, err) {
@@ -124,7 +139,7 @@ function db(cfg) {
     }
   });
   const one = (p, metadata) => ({ id: p.slice(p.indexOf("/") + 1), exists: !!c.docs[p], data: () => copy(c.docs[p]), metadata });
-  const wake = () => { if (!document.hidden) sync(); };
+  const wake = () => { if (!document.hidden) { sync(); checkBox(); } };
   setInterval(wake, 30000);
   addEventListener("online", wake); document.addEventListener("visibilitychange", wake);
   setTimeout(() => { if (c.synced) open(); }, 2500);
@@ -133,7 +148,9 @@ function db(cfg) {
     collection: col => listen(col, metadata => ({ metadata, docs: Object.keys(c.docs).filter(p => p.startsWith(col + "/")).map(p => one(p, metadata)) })),
     doc: path => ({ ...listen(path, metadata => one(path, metadata)), set: body => write(path, body), delete: () => write(path, null) }),
     share(view) { want = JSON.stringify(view); push(); },
-    async code() { const r = await call(cfg, "f7_newcode", { p_key: cfg.owner }); if (!r.ok) { gone(); throw { code: "revoked" }; } return r; },
+    ver: () => c.ver,
+    inbox(take) { const start = take && !box; box = take; if (start) checkBox(); else if (!take) clearTimeout(boxT); },
+    async code(tv) { const r = await call(cfg, "f7_newcode", { p_key: cfg.owner, ...(tv && c.ver > 1 ? { p_tv: true } : {}) }); if (!r.ok) { gone(); throw { code: "revoked" }; } return r; },
     async stop() { const r = await call(cfg, "f7_stopcodes", { p_key: cfg.owner }); if (!r.ok) throw { code: "revoked" }; },
     docs: () => copy(c.docs)
   };
@@ -147,12 +164,13 @@ function readLink(hash) {
   return m && { ref: m[1], code: m[2], key: m[3][0] === "~" ? PUB + m[3].slice(1) : m[3], base: `#v.${m[1]}.${m[2]}.${m[3]}`, sub: m[4] || "" };
 }
 // next(shown) with each new copy; state("ok" | "off" | "old") as the connection comes and goes.
-function watch(l, next, state) {
+// Rests while nobody can see it, unless stay() says otherwise: a tab being cast to a TV may be behind other windows.
+function watch(l, next, state, stay = () => false) {
   let have = -1, live = false, t, busy = false, over = false;
   async function look() {
     clearTimeout(t);
     if (busy || over) return;
-    if (document.hidden) return;
+    if (document.hidden && !stay()) return;
     busy = true;
     try {
       const r = await call(l, "f7_view", { p_code: l.code, p_have: have });
@@ -165,5 +183,13 @@ function watch(l, next, state) {
   addEventListener("online", look); document.addEventListener("visibilitychange", look);
   look();
 }
-root.F7Cloud = { config, load, script, parse, probe, keep, db, link, readLink, watch, dropCache: () => set(CACHE, null), cached: ref => { const c = get(CACHE); return c?.docs && (!ref || c.ref === ref) ? c.docs : null; } };
+// The ordinary code a TV shows for people to scan, worked out from its own the same way setup.sql does it.
+async function scanCode(code) {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(code + "scan"));
+  return [...new Uint8Array(d)].map(x => x.toString(16).padStart(2, "0")).join("").slice(0, 20);
+}
+// Someone who scanned: which player they are, and their score for the round being played.
+const sit = (l, me, pid) => call(l, "f7_sit", { p_code: l.code, p_me: me, p_pid: pid });
+const enter = (l, me, x) => call(l, "f7_enter", { p_code: l.code, p_me: me, p_pid: x.p, p_game: x.g, p_round: x.r, p_entry: x.e });
+root.F7Cloud = { scanCode, sit, enter, config, load, script, parse, probe, keep, db, link, readLink, watch, dropCache: () => set(CACHE, null), cached: ref => { const c = get(CACHE); return c?.docs && (!ref || c.ref === ref) ? c.docs : null; } };
 })(globalThis);
