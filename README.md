@@ -18,6 +18,10 @@ A new phone takes over by doing the same steps with the same project. The games 
 
 Free Supabase projects pause after about a week without use. Open the project in Supabase to wake it. Scores you enter in the meantime stay on the phone and go up afterwards.
 
+## On a TV
+
+Press the code button and choose **Send a TV link**, then open that link in the TV's browser, or on a laptop plugged into the TV. It has two screens, **Tonight** and **All time**. Switch with the buttons at the top or the left and right arrow keys. It updates by itself, keeps the screen awake where the browser allows it, and shows a code for people to scan. Like the codes, the link stops at 4 AM.
+
 ## Who can see what
 
 - The page and its code are public. Your players and scores aren't in here.
@@ -37,7 +41,7 @@ Plain files in `site/`, no build step. Pushing to `main` puts it online.
 | `site/setup.sql` | The script Setup hands out |
 | `site/sw.js` | Opening with no signal |
 
-The tests need Playwright (`bugs`, `new`, `saves`, `ideas`, `monkey`, `e2e`, `offline`), plus `axe-core` for `look`. `live.cjs` runs the whole thing against a real Postgres and PostgREST, started by `tests/server.sh`; it also needs `jsqr` and `pngjs`. `logic` and `crosscheck` need only Node.
+The tests need Playwright (`bugs`, `new`, `saves`, `ideas`, `leave`, `monkey`, `e2e`, `offline`), plus `axe-core` for `look`. `live.cjs` runs the whole thing against a real Postgres and PostgREST, started by `tests/server.sh`; it and `tv` also need `jsqr` and `pngjs`. `logic` and `crosscheck` need only Node.
 
 ## Credits
 

@@ -314,6 +314,29 @@ function closeSheet() {
   const el = ui.from && findKey($("#main"), ui.from);
   if (el) el.focus({ preventScroll: true });
 }
+// The ×, a tap outside and Escape all go back to the main screen. A score that's been put in is kept, with a way to undo it.
+function leaveSheet() {
+  const sh = ui.sheet, g = sh && gById(sh.gid);
+  if (!g || sheetState(sh) === sh.was) return closeSheet();
+  const old = (sh.round == null ? g.draft : g.rounds[sh.round])?.[sh.pid], name = nm(sh.pid), dup = sh.dup, was = g.status;
+  if (isBlank(sh)) { closeSheet(); return toast(old ? `No score was entered, so ${name}'s stays as it was.` : `No score was entered, so nothing was saved for ${name}.`); }
+  sh.dup = null; sh.out = true;
+  if (!commitSheet()) return;
+  const now = gById(sh.gid), r = sh.round == null ? now.draft : now.rounds[sh.round];
+  ui.kept = { gid: sh.gid, pid: sh.pid, round: sh.round, n: g.rounds.length, e: old ? clone(old) : null };
+  toast(`Kept ${name}'s ${r[sh.pid].b ? "bust" : num(F7.ptsIn(r, sh.pid))}${dup != null ? `, without the second ${dup}` : ""}.${was === "done" && now.status === "active" ? " Nobody has won this game now, so it's open again on the Game tab." : ""}`, ["unkeep", "Undo"]);
+}
+function unkeep() {
+  const u = ui.kept, g = u && gById(u.gid) && clone(gById(u.gid)), t = $("#toast");
+  ui.kept = null; t.innerHTML = "";
+  if (!g) return;
+  if (u.round == null && (g.status !== "active" || g.rounds.length !== u.n)) return toast("That round has been saved. Tap the score in the table to change it.");
+  const r = u.round == null ? (g.draft ||= {}) : g.rounds[u.round], was = g.status;
+  if (!r) return;
+  if (u.e) r[u.pid] = u.e; else delete r[u.pid];
+  if (u.round != null) { restatus(g); if (was === "done" && g.status === "active" && active()) return toast("Finish the game you're playing first, then fix that score."); }
+  putGame(g);
+}
 // Nothing tapped or typed yet, so Done would put in a 0 that may have been meant as a bust.
 const isBlank = sh => !sh.b && !sh.x.fz && (sh.typed ? sh.s === "" : !handCount(sh.c) && !sh.c.m.length && !sh.c.x2 && !sh.c.d2);
 // The most a hand can be worth, to catch a mistyped score: six or seven of the highest cards, plus every
@@ -351,13 +374,14 @@ function commitSheet(zero) {
   else { g.rounds[sh.round][sh.pid] = e; restatus(g); }
   if (was === "done" && g.status === "active") {
     // Fixing an old score can leave nobody at the target, which opens the game again.
+    if (active() && sh.out) closeSheet();
     if (active()) return toast(`With that score nobody wins this game. Finish the one you're playing first, then fix it.`);
     toast(`Nobody has won this game now, so it's open again on the Game tab.`);
   }
   if (was === "active" && g.status === "active" && sh.round != null) g.draft ||= {};
   putGame(g);
-  const to = sh.go ? nextSeat(g, sh.pid, sh.go) : afterDone(g, sh);
-  if (!to) return closeSheet();
+  const to = sh.out ? null : sh.go ? nextSeat(g, sh.pid, sh.go) : afterDone(g, sh);
+  if (!to) { closeSheet(); return true; }
   openSheet(sh.gid, to, sh.round);
   ui.sheet.at = Date.now();
 }
@@ -616,20 +640,23 @@ const effVer = () => {
   const kinds = kindsNow(), v = GUEST && !kinds.includes(ui.ver) ? "all" : ui.ver;
   return v === "all" && kinds.length === 1 ? kinds[0] : v;
 };
+const byWins = st => S.players.filter(p => st[p.id]?.games).sort((a, b) => st[b.id].wins - st[a.id].wins || (st[b.id].winPct ?? 0) - (st[a.id].winPct ?? 0) || a.name.localeCompare(b.name));
+// Everyone level on the most wins shares the headline, so nobody leads on a tiebreak.
+function leadTitle(ps, st, most = 999) {
+  const lead = ps[0], top = lead ? ps.filter(p => st[p.id].wins === st[lead.id].wins) : [];
+  const andList = xs => (xs.length < 3 ? xs.join(" and ") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+  return !lead || !st[lead.id].wins ? "Stats"
+    : top.length === 1 ? `${esc(lead.name)} leads with ${plural(st[lead.id].wins, "win")}`
+    : top.length <= 3 && top.reduce((n, p) => n + p.name.length, 0) < most ? `${andList(top.map(p => esc(p.name)).sort((a, b) => a.localeCompare(b)))} lead with ${plural(st[lead.id].wins, "win")}`
+    : `${top.length} players tie with ${plural(st[lead.id].wins, "win")}`;
+}
 function viewStats() {
   if (!kindsNow().length) return `<h2>Stats</h2><div class="empty-state"><p><strong>No finished games yet.</strong></p><p class="note">Finish a game and everyone's numbers show up here.</p></div>`;
   // While every finished game is the same type there's nothing to mix, so All shows that type's full stats.
   const ver = effVer(), alone = ui.ver === "all" && ver !== "all";
   const k = calc(ver, GUEST ? 0 : ui.range), { st, stAll, h, rec } = k; // "Points, all time" ignores the range on purpose, but follows the version
-  const ps = S.players.filter(p => st[p.id]?.games).sort((a, b) => st[b.id].wins - st[a.id].wins || (st[b.id].winPct ?? 0) - (st[a.id].winPct ?? 0) || a.name.localeCompare(b.name));
-  const lead = ps[0];
-  // Everyone level on the most wins shares the headline, so nobody leads on a tiebreak.
-  const top = lead ? ps.filter(p => st[p.id].wins === st[lead.id].wins) : [];
-  const andList = xs => (xs.length < 3 ? xs.join(" and ") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
-  const title = !lead || !st[lead.id].wins ? "Stats"
-    : top.length === 1 ? `${esc(lead.name)} leads with ${plural(st[lead.id].wins, "win")}`
-    : top.length <= 3 ? `${andList(top.map(p => esc(p.name)).sort((a, b) => a.localeCompare(b)))} lead with ${plural(st[lead.id].wins, "win")}`
-    : `${top.length} players tie with ${plural(st[lead.id].wins, "win")}`;
+  const ps = byWins(st);
+  const title = leadTitle(ps, st);
   const opts = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => `<option value="${n}" ${ui.range === n ? "selected" : ""}>${n === 0 ? "All time" : n === 1 ? "Last game" : `Last ${n} games`}</option>`).join("");
   const verTxt = alone ? ` All ${VER[ver]} so far.` : { v: " With a Vengeance games, not Brutal.", br: " Brutal games only.", base: " Regular games only." }[ver] || "";
   // Points work differently in each game type, so All shows only what compares fairly: wins and who they beat.
@@ -699,7 +726,7 @@ function tonightData() {
       ["Biggest comeback", rec.comeback && `${nm(rec.comeback.id)}, won from ${rec.comeback.v} behind`],
       ["Fewest rounds to 200", rec.fewest && `${nm(rec.fewest.id)}, ${plural(rec.fewest.v, "round")}`]
     ].filter(x => x[1]);
-    return { t: VER[k], hl };
+    return { t: VER[k], hl, n: gk.length, rec: { ...rec, bustiest: bustTop && { id: bustTop, v: sk[bustTop].bustPct } } };
   }).filter(x => x.hl.length);
   return { all, counted, st, ids, rank, games, hls, onePts, label, plural };
 }
@@ -763,7 +790,7 @@ function raceChart(g) {
   const v = { t: g.target, w: (g.winners || []).map(id => g.ids.indexOf(id)), p: g.ids.map(id => ({ n: nm(id), c: LINE[seatOf(id)], d: DASH[dash[id]], v: r.lines[id] })) };
   const say = r.changes ? `The lead changed ${r.changes === 1 ? "once" : `${r.changes} times`}.` : "The lead never changed hands.";
   return `<div class="trend race"><span class="tl">Race to ${g.target}</span>
-    <svg id="race-${esc(g.id)}" tabindex="0" role="slider" aria-label="Running totals by round" aria-valuemin="1" aria-valuemax="${g.rounds.length}" aria-valuenow="${g.rounds.length}" data-v="${esc(JSON.stringify(v))}"></svg>
+    <svg id="race-${esc(g.id)}" ${ui.tv ? `role="img" aria-label="Running totals by round"` : `tabindex="0" role="slider" aria-label="Running totals by round" aria-valuemin="1" aria-valuemax="${g.rounds.length}" aria-valuenow="${g.rounds.length}"`} data-v="${esc(JSON.stringify(v))}"></svg>
     <p class="rout" data-say="${esc(say)}"></p></div>`;
 }
 const raceObs = new ResizeObserver(es => es.forEach(e => drawRace(e.target)));
@@ -771,9 +798,9 @@ const ctx2d = document.createElement("canvas").getContext("2d");
 function drawRace(svg) {
   let v;
   try { v = JSON.parse(svg.dataset.v); } catch { return; }
-  const W = svg.clientWidth, n = v.p[0].v.length - 1;
-  if (!W) return;
-  const LH = 16, H = Math.max(190, v.p.length * LH + 44), top = 12, bot = 24, left = 34;
+  const n = v.p[0].v.length - 1, z = ui.tv ? Math.min(Math.min(innerWidth / 100, innerHeight / 56.25) * 0.115, svg.clientHeight / (v.p.length * 16 + 44)) : 1, W = svg.clientWidth / z;
+  if (!(W > 0) || !isFinite(W)) return;
+  const LH = 16, H = ui.tv ? svg.clientHeight / z : Math.max(190, v.p.length * LH + 44), top = 12, bot = 24, left = 34;
   ctx2d.font = "800 13px " + getComputedStyle(svg).fontFamily;
   const wide = t => ctx2d.measureText(t).width, room = W * 0.36;
   const label = p => { const tail = " " + num(p.v[n]); let t = p.n; while (t.length > 1 && wide(t + (t === p.n ? "" : "…") + tail) > room) t = t.slice(0, -1); return (t === p.n ? t : t.trim() + "…") + tail; };
@@ -788,7 +815,7 @@ function drawRace(svg) {
   ends.forEach((e, k) => { e.ly = Math.max(e.y, k ? ends[k - 1].ly + LH : 0); });
   for (let k = ends.length - 1, max = H - bot + 6; k >= 0; k--) { ends[k].ly = Math.min(ends[k].ly, max); max = ends[k].ly - LH; }
   const pts = p => p.v.map((q, k) => `${x(k).toFixed(1)},${y(q).toFixed(1)}`).join(" ");
-  svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.style.height = H + "px";
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`); if (!ui.tv) svg.style.height = H + "px";
   svg.innerHTML = ticks.map(q => `<line class="gr" x1="${left}" x2="${x(n)}" y1="${y(q)}" y2="${y(q)}"/><text class="ax" x="${left - 6}" y="${y(q) + 4}" text-anchor="end">${num(q)}</text>`).join("")
     + `<line class="tg" x1="${left}" x2="${x(n)}" y1="${y(v.t)}" y2="${y(v.t)}"/><text class="ax tt" x="${left - 6}" y="${y(v.t) + 4}" text-anchor="end">${v.t}</text>`
     + Array.from({ length: n }, (_, k) => k + 1).filter(k => (n - k) % every === 0).map(k => `<text class="ax" x="${x(k)}" y="${H - 6}" text-anchor="middle">${k}</text>`).join("") + `<text class="ax" x="${left - 6}" y="${H - 6}" text-anchor="end">Rd</text>`
@@ -801,14 +828,14 @@ function drawRace(svg) {
     const cur = svg.querySelector(".cur"); cur.setAttribute("x1", x(k)); cur.setAttribute("x2", x(k));
     svg.querySelectorAll(".rp").forEach((c, i) => { c.setAttribute("cx", x(k)); c.setAttribute("cy", y(v.p[i].v[k])); });
     const said = `Round ${k}: ${[...v.p].sort((a, b) => b.v[k] - a.v[k]).map(p => `${p.n} ${num(p.v[k])}`).join(", ")}`;
-    svg.setAttribute("aria-valuenow", k); svg.setAttribute("aria-valuetext", said);
+    if (ui.tv) svg.setAttribute("aria-label", said); else { svg.setAttribute("aria-valuenow", k); svg.setAttribute("aria-valuetext", said); }
     const on = ui.race?.id === svg.id, out = svg.parentElement.querySelector(".rout");
     svg.classList.toggle("on", on);
-    out.textContent = on ? said : `${out.dataset.say} Slide along the chart to see any round.`;
+    out.textContent = on ? said : out.dataset.say + (ui.tv ? "" : " Slide along the chart to see any round.");
     // The line of text only ever grows, so sliding doesn't jolt what's below it.
-    out.style.minHeight = Math.max(parseFloat(out.style.minHeight) || 0, out.offsetHeight) + "px";
+    if (!ui.tv) out.style.minHeight = Math.max(parseFloat(out.style.minHeight) || 0, out.offsetHeight) + "px";
   };
-  svg._near = px => Math.round(((px - svg.getBoundingClientRect().left - left) / (W - left - right)) * n);
+  if (!ui.tv) svg._near = px => Math.round(((px - svg.getBoundingClientRect().left - left) / (W - left - right)) * n);
   svg._at(ui.race?.id === svg.id ? ui.race.k : n);
 }
 function raceTo(svg, k) { ui.race = { id: svg.id, k: Math.min(+svg.getAttribute("aria-valuemax"), Math.max(1, k)) }; svg._at?.(ui.race.k); }
@@ -894,7 +921,7 @@ function onlineSteps() {
 }
 function onlineTop() {
   return `<section class="online"><h3>${S.cloud ? "Let people watch" : "Save online and let people watch"}</h3>
-  ${S.cloud ? `<p class="note">Anyone who scans your code sees the game as you score it and tonight's stats. They can't change anything. You get a new code every time you open it, and codes stop working at 4 AM.</p>
+  ${S.cloud ? `<p class="note">Anyone who scans your code sees the game as you score it and tonight's stats. They can't change anything. You get a new code every time you open it, and codes stop working at 4 AM. There's a link for a TV there too.</p>
   <div class="row"><button class="go qrgo" data-act="qr">Show a code</button><button class="btn ${ui.confirm === "qrstop" ? "red" : ""}" data-act="qrstop">${ui.confirm === "qrstop" ? "Press again: everyone watching is cut off" : "Stop all codes"}</button></div>
   <details data-k="online"><summary>New phone, or a different project</summary><p class="note">To score from a new phone, open this page on it and follow these steps with the same project. Your games come with it, and this phone stops being the scorekeeper.</p>${onlineSteps()}</details>`
   : `<p class="note">Right now your games are only on this phone. Connect a free Supabase project and they're saved online too, and people can scan a code to watch the game live. If you change phones, the same steps bring your games back.</p>${onlineSteps()}`}</section>`;
@@ -936,21 +963,24 @@ async function showCode() {
   catch (e) { mine.err = e.code === "revoked" ? "This phone isn't the scorekeeper any more." : "Couldn't get a code. It needs a connection."; }
   if (ui.qr === mine) drawCode();
 }
-function qrSvg(url) {
+function qrSvg(url, far) {
   // Q can lose a quarter of its squares and still scan, which leaves room for the 7 in the middle.
-  const q = globalThis.qrcode(0, "Q"); q.addData(url); q.make();
-  const n = q.getModuleCount(), m = 4, w = n + 2 * m, hole = Math.round(n * 0.16) | 1, a = (n - hole) / 2;
+  // On a TV fewer, bigger squares matter more, so there it's the plainest kind.
+  const q = globalThis.qrcode(0, far ? "L" : "Q"); q.addData(url); q.make();
+  const n = q.getModuleCount(), m = 4, w = n + 2 * m, hole = far ? 0 : Math.round(n * 0.16) | 1, a = (n - hole) / 2;
   let d = "";
   for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x) && !(x >= a && x < a + hole && y >= a && y < a + hole)) d += `M${x + m} ${y + m}h1v1h-1z`;
-  return `<svg class="qrs" viewBox="0 0 ${w} ${w}" role="img" aria-label="Code to scan"><path fill="#fff" d="M0 0h${w}v${w}H0z"/><path fill="#0b2f39" shape-rendering="crispEdges" d="${d}"/>
-    <g transform="translate(${w / 2} ${w / 2}) rotate(-6)"><rect x="${-hole * 0.36}" y="${-hole * 0.46}" width="${hole * 0.72}" height="${hole * 0.92}" rx="1" fill="#f4d21c" stroke="#1b2340" stroke-width=".5"/><text y="${hole * 0.27}" text-anchor="middle" font-family="Lilita One" font-size="${hole * 0.76}" fill="#e2383f" stroke="#1b2340" stroke-width=".35" paint-order="stroke">7</text></g></svg>`;
+  return `<svg class="qrs" viewBox="0 0 ${w} ${w}" role="img" aria-label="Code to scan"><path fill="#fff" d="M0 0h${w}v${w}H0z"/><path fill="#0b2f39" shape-rendering="crispEdges" d="${d}"/>${far ? "" : `
+    <g transform="translate(${w / 2} ${w / 2}) rotate(-6)"><rect x="${-hole * 0.36}" y="${-hole * 0.46}" width="${hole * 0.72}" height="${hole * 0.92}" rx="1" fill="#f4d21c" stroke="#1b2340" stroke-width=".5"/><text y="${hole * 0.27}" text-anchor="middle" font-family="Lilita One" font-size="${hole * 0.76}" fill="#e2383f" stroke="#1b2340" stroke-width=".35" paint-order="stroke">7</text></g>`}</svg>`;
 }
 function drawCode() {
   const q = ui.qr || {};
   $("#qr").innerHTML = `<div class="qhead"><h2 id="qr-t">Scan to watch</h2><button class="x" data-act="qrclose" aria-label="Close">×</button></div>
   <div class="qcard">${q.url ? qrSvg(q.url) : q.err ? `<p>${esc(q.err)}</p><button class="btn" data-act="qr">Try again</button>` : `<p>Making a new code…</p>`}</div>
+  ${q.show ? `<textarea class="bk" readonly rows="4" aria-label="Link to copy">${esc(q.show)}</textarea>` : ""}
   <p class="note">Shows this game live and tonight's stats. Nobody can change a score. ${q.until ? `Works until ${new Date(q.until).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}.` : ""}</p>
-  ${q.url ? `<div class="row"><button class="btn" data-act="qrsend">${navigator.share ? "Send the link" : "Copy the link"}</button><button class="btn" data-act="qr">New code</button></div>` : ""}`;
+  ${q.url ? `<div class="row"><button class="btn" data-act="qrsend" data-v="">${q.said === "" ? "Copied" : navigator.share ? "Send the link" : "Copy the link"}</button><button class="btn" data-act="qrsend" data-v="/tv">${q.said === "/tv" ? "Copied" : navigator.share ? "Send a TV link" : "Copy a TV link"}</button><button class="btn" data-act="qr">New code</button></div>
+  <p class="note" style="margin:12px 0 0">For a TV, open the TV link in its browser, or on a laptop plugged into it.</p>` : ""}`;
 }
 // Redrawing replaces the whole tab, so what the person had open, scrolled or focused is put back after.
 const focusKey = el => el?.id ? "#" + el.id : el?.dataset?.act ? JSON.stringify({ ...el.dataset }) : null;
@@ -1056,7 +1086,7 @@ document.addEventListener("click", ev => {
   const b = ev.target.closest("[data-act]");
   if (!b || b.disabled) return;
   const a = b.dataset.act, sh = ui.sheet;
-  if (GUEST && !["sver", "sortdir"].includes(a)) return;
+  if (GUEST && !["sver", "sortdir", "full"].includes(a)) return;
   // A phone can leave the cursor in a field when a button is tapped, which would hold up the redraw.
   if (document.activeElement?.tagName === "INPUT") document.activeElement.blur();
   if (!["del", "undo", "straydrop", "qrstop"].includes(a)) ui.confirm = "";
@@ -1104,8 +1134,14 @@ document.addEventListener("click", ev => {
     case "sqlcopy": cloud.script().then(t => copyText(t, "Script copied. Paste it into Supabase's SQL Editor.", () => { ui.sql = t; }), () => toast("Couldn't load the script. Check your connection.")); break;
     case "connect": connect(); break;
     case "qr": showCode(); break;
+    case "full": document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => { }); break;
     case "qrclose": $("#qr").close(); break;
-    case "qrsend": { const url = ui.qr?.url; if (navigator.share) navigator.share({ title: "Flip 7, live", url }).catch(() => { }); else copyText(url, "Link copied.", () => { }); break; }
+    case "qrsend": {
+      const q = ui.qr, v = b.dataset.v, url = q?.url + v; if (!q?.url) break;
+      if (navigator.share) navigator.share({ title: v ? "Flip 7 on the TV" : "Flip 7, live", url }).catch(() => { });
+      else navigator.clipboard.writeText(url).then(() => { q.said = v; q.show = ""; }, () => { q.show = url; }).then(() => { if (ui.qr === q) drawCode(); });
+      break;
+    }
     case "qrstop": if (ui.confirm !== "qrstop") { ui.confirm = "qrstop"; render(); break; } ui.confirm = ""; render(); S.cloud.stop().then(() => toast("Done. Every code given out so far has stopped working."), () => toast("That didn't go through. Check your connection.")); break;
     case "bkhide": ui.backup = ""; render(); break;
     case "report": ui.report = true; ui.rtext = ""; render(); window.scrollTo({ top: 0 }); break;
@@ -1125,7 +1161,8 @@ document.addEventListener("click", ev => {
       break;
     }
     // sheet
-    case "close": closeSheet(); break;
+    case "close": leaveSheet(); break;
+    case "unkeep": unkeep(); break;
     // A second quick tap on Done lands on the next player's sheet. Ignore it.
     case "done": if (sh.at && Date.now() - sh.at < 500 && isBlank(sh)) break; sh.go = 0; commitSheet(); break;
     case "step": stepSheet(+b.dataset.d); break;
@@ -1209,8 +1246,9 @@ for (const t of ["pointerup", "pointercancel"]) document.addEventListener(t, () 
 document.addEventListener("keydown", ev => {
   const sh = ui.sheet, k = ev.key;
   if (!sh && ev.target._at && ["ArrowLeft", "ArrowRight", "Home", "End"].includes(k)) { ev.preventDefault(); const at = +ev.target.getAttribute("aria-valuenow"); return raceTo(ev.target, k === "Home" ? 1 : k === "End" ? 1e6 : at + (k === "ArrowLeft" ? -1 : 1)); }
+  if (tvKeys(ev)) return;
   if (!sh) { if (k === "Enter" && ev.target.classList?.contains("ren")) ev.target.blur(); return; }
-  if (k === "Escape") return closeSheet();
+  if (k === "Escape") return leaveSheet();
   if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
   // A real keyboard can type the score too.
   const act = sh.typed && /^[0-9]$/.test(k) ? `[data-act=key][data-k="${k}"]` : sh.typed && k === "Backspace" ? "[data-act=kdel]" : k === "Enter" && ev.target.tagName !== "BUTTON" ? "[data-act=done]" : k === "ArrowLeft" ? `[data-act=step][data-d="-1"]` : k === "ArrowRight" ? `[data-act=step][data-d="1"]` : "";
@@ -1227,6 +1265,8 @@ function route() {
   const y = !who && ui.who && (GUEST || h === "stats") ? ui.statsY || 0 : who ? 0 : null;
   try { ui.who = who && decodeURIComponent(who); } catch { ui.who = null; }
   ui.tab = who ? (GUEST && ui.back !== "stats" ? "game" : "stats") : (GUEST ? h === "stats" : TABS.includes(h)) ? h : "game";
+  ui.tv = !!GUEST && (h === "tv" || h === "tv-all"); if (ui.tv) ui.tab = h === "tv" ? "tv" : "tvall";
+  document.body.classList.toggle("tv", ui.tv); stayAwake(); stir();
   ui.confirm = ""; ui.pending = false; ui.report = false; ui.rtext = "";
   if (ui.sheet) { ui.sheet = null; renderSheet(); }
   if (document.activeElement && $("#main").contains(document.activeElement)) document.activeElement.blur();
@@ -1257,7 +1297,7 @@ function queueShare() { if (S.cloud && ready()) { clearTimeout(shareT); shareT =
 
 /* ---------- the live scoreboard: what a scanned code opens ---------- */
 const liveGame = v => v?.games.find(g => g.status === "active");
-const link = (id, cls = "") => `<a class="plink ${cls}" href="${playerHref(id)}">${esc(nm(id))}</a>`;
+const link = (id, cls = "") => ui.tv ? `<span class="tvn">${esc(nm(id))}</span>` : `<a class="plink ${cls}" href="${playerHref(id)}">${esc(nm(id))}</a>`;
 const tiles = xs => `<div class="tiles">${xs.map(([v, t, sub]) => `<div><b>${v ?? "–"}</b><span>${t}</span>${sub ? `<small>${sub}</small>` : ""}</div>`).join("")}</div>`;
 // Seven different cards in a fan, for when there's nothing to show.
 const fan = `<div class="fan" aria-hidden="true">${[3, 8, 12, 0, 11, 5, 7].map((n, i) => `<i style="--c:${NUM[n]};--i:${i - 3}">${n}</i>`).join("")}</div>`;
@@ -1274,21 +1314,22 @@ function liveBoard(g) {
       <strong class="ltot" data-n="${now(id)}">${num(now(id))}</strong><span class="lst">${e ? entryTag(e) : `<span class="lwait">${wait}</span>`}${hits}</span></li>`;
   };
   return `<section class="board" aria-label="Game being played"><div class="bhead"><span class="onair">Live</span><h2>Round ${g.rounds.length + 1}</h2><p>Race to ${g.target}${g.v ? ` · ${verLabel(g)}` : ""}<br>${inn} of ${g.ids.length} scored</p></div>
-  <ol class="lrows">${order.map(row).join("")}</ol></section>`;
+  <ol class="lrows" style="--n:${order.length}">${order.map(row).join("")}</ol></section>`;
 }
 // What stands out in one game so far.
-function gameFacts(g) {
+const gameFacts = g => { const xs = factList(g); return xs.length ? tiles(xs) : ""; };
+function factList(g) {
   const es = [...g.rounds, g.draft || {}].flatMap(r => g.ids.filter(id => r[id]).map(id => ({ id, e: r[id], p: F7.ptsIn(r, id) })));
-  if (!es.length) return "";
+  if (!es.length) return [];
   const big = es.reduce((a, x) => (x.p > a.p ? x : a)), n = f => es.filter(f).length;
   const busts = n(x => x.e.b), top = Math.max(...g.ids.map(id => n(x => x.id === id && x.e.b))), who = g.ids.filter(id => n(x => x.id === id && x.e.b) === top), ch = F7.race(g).changes;
-  return tiles([[num(big.p), "Biggest round", esc(nm(big.id))], [busts, "Busts", busts ? (who.length === 1 ? `${esc(nm(who[0]))} has ${top}` : `Most for one player: ${top}`) : "Nobody yet"], [n(x => x.e.f && !x.e.b), "Flip 7s"], [ch, ch === 1 ? "Lead change" : "Lead changes"]]);
+  return [[num(big.p), "Biggest round", esc(nm(big.id))], [busts, "Busts", busts ? (who.length === 1 ? `${esc(nm(who[0]))} has ${top}` : `Most for one player: ${top}`) : "Nobody yet"], [n(x => x.e.f && !x.e.b), "Flip 7s"], [ch, ch === 1 ? "Lead change" : "Lead changes"]];
 }
 function podium(g) {
   const r = ranked(g), top = r.slice(0, 3), step = [2, 1, 3];
   return `<section class="board won" aria-label="Last game"><div class="bhead"><h2>${esc(nm(g.winners[0]))} won!</h2><p>${plural(g.rounds.length, "round")}${g.v ? ` · ${verLabel(g)}` : ""}</p></div>
   <ol class="pod">${step.filter(k => top[k - 1]).map(k => { const [id, tot, rk] = top[k - 1]; return `<li class="p${k}" style="--c:${pColor(id)};order:${step.indexOf(k)}">${link(id)}<div><b>${rk}</b><strong>${num(tot)}</strong></div></li>`; }).join("")}</ol>
-  ${r.length > 3 ? `<ol class="lrows rest">${r.slice(3).map(([id, tot, rk]) => `<li class="lrow" style="--c:${pColor(id)};--w:${Math.max(0, Math.min(100, (tot / g.target) * 100))}%"><i class="lbar"></i><b class="lrk">${rk}</b><span class="lnm">${link(id)}</span><strong class="ltot">${num(tot)}</strong></li>`).join("")}</ol>` : ""}</section>`;
+  ${r.length > 3 ? `<ol class="lrows rest${r.length > 8 ? " two" : ""}" style="--n:${r.length > 8 ? Math.ceil((r.length - 3) / 2) : r.length - 3}">${r.slice(3).map(([id, tot, rk]) => `<li class="lrow" style="--c:${pColor(id)};--w:${Math.max(0, Math.min(100, (tot / g.target) * 100))}%"><i class="lbar"></i><b class="lrk">${rk}</b><span class="lnm">${link(id)}</span><strong class="ltot">${num(tot)}</strong></li>`).join("")}</ol>` : ""}</section>`;
 }
 function tonightPart(but) {
   const d = tonightData();
@@ -1317,7 +1358,60 @@ function guestPlayer(p) {
   const night = s?.games ? `<h3>Tonight</h3><p class="note">Finished games only.</p>${one([[s.wins, `${s.wins === 1 ? "Win" : "Wins"} of ${s.games}`], [`${s.beatPct}%`, "Opponents beaten"], ...(d.onePts ? [[num(s.avg), "Average round"], [num(s.bestRound), "Best round"]] : []), [s.busts, "Busts"], [s.flip7, "Flip 7s"]])}` : "";
   return `<a class="btn" href="${GUEST.base}/${ui.back || ""}">← Back</a>${playerTitle(p)}${game}${night}<h3>All time</h3>${playerBody(p)}`;
 }
-const guestView = () => (ui.who && pById(ui.who) ? guestPlayer(pById(ui.who)) : ui.tab === "stats" ? viewStats() : liveView());
+const guestView = () => (ui.tv ? tvView() : ui.who && pById(ui.who) ? guestPlayer(pById(ui.who)) : ui.tab === "stats" ? viewStats() : liveView());
+
+/* ---------- the TV: one screen, read from the couch, nothing to scroll ---------- */
+const alone = html => (ui.tv ? `<div class="tvs alone"><h1 class="vh">Flip 7</h1>${html}</div>` : html);
+// The same code this TV was opened with, so people in the room can scan it off the screen.
+let tvQr = "";
+const tvCode = () => `<figure class="tvqr">${tvQr ||= qrSvg(location.origin + location.pathname + GUEST.base, true)}<figcaption>Scan to watch</figcaption></figure>`;
+const tvFoot = xs => `<div class="tvfoot">${tiles(xs)}${tvCode()}</div>`;
+const tvTable = (cap, cols, rows) => `<table class="tvt" style="--n:${rows.length}"><caption class="vh">${cap}</caption><thead><tr><th scope="col"><span class="vh">Place</span></th><th scope="col"><span class="vh">Player</span></th>${cols.map(c => `<th scope="col">${c}</th>`).join("")}</tr></thead>
+  <tbody>${rows.map(r => `<tr class="${r.rk === 1 ? "first" : ""}" style="--c:${pColor(r.id)}"><td><b>${r.rk}</b></td><th scope="row">${esc(nm(r.id))}</th>${r.v.map(v => (Array.isArray(v) ? `<td class="few">${v[0]}</td>` : `<td>${v}</td>`)).join("")}</tr>`).join("")}</tbody></table>`;
+// Records as tiles: the number, what it's for, whose it is.
+const recTiles = (r, keys) => keys.map(k => r[k] && [k === "bustiest" ? `${r[k].v}%` : num(r[k].v), { bigRound: "Biggest round", bigGame: "Highest game", streak: "Wins in a row", comeback: "Biggest comeback", fewest: "Fewest rounds", bustiest: "Busts most often", mostF7: "Most Flip 7s" }[k], esc(nm(r[k].id)) + ({ fewest: ", to reach 200", mostF7: ", in one game" }[k] || "")]).filter(Boolean);
+function tvTonight() {
+  const g = liveGame(S.view), over = S.games.filter(x => x.status === "done"), at = g || over[over.length - 1], d = tonightData();
+  if (!at) return `<div class="tvwait">${quiet("Shuffling…", "The first game of the night shows up here by itself.")}${tvCode()}</div>`;
+  let side;
+  if (d.ids.length) {
+    // With more than one game type tonight, the highlights are from the one played most.
+    const hl = [...d.hls].sort((a, b) => b.n - a.n)[0], st = d.st;
+    side = `<h2>Tonight's standings</h2>${tvTable("Tonight's standings", ["Wins", "Games", ...(d.onePts ? ["Points"] : []), "Opponents beaten"], d.ids.map(id => ({ id, rk: d.rank(id), v: [st[id].wins, st[id].games, ...(d.onePts ? [num(st[id].pts)] : []), `${st[id].beatPct}%`] })))}
+    ${d.ids.length < 3 && at.ids.length < 3 ? raceChart(at) : ""}${tvFoot(hl ? recTiles(hl.rec, ["bigRound", "bustiest", "comeback", "bigGame", "fewest", "mostF7"]).slice(0, 4) : [])}`;
+  } else side = `<h2>First game of the night</h2>${at.ids.length < 9 ? raceChart(at) : ""}${tvFoot(factList(at))}`;
+  return `<div class="tvst"><div>${g ? liveBoard(g) : podium(at)}</div><div class="tvside">${side}</div></div>`;
+}
+const TVROWS = 14;
+function tvAll() {
+  const kinds = kindsNow();
+  if (!kinds.length) return `<div class="tvwait">${quiet("No finished games yet", "Everyone's numbers show up here after the first one.")}${tvCode()}</div>`;
+  const ver = effVer(), k = calc(ver), { st } = k, ps = byWins(st), rk = p => 1 + ps.filter(o => st[o.id].wins > st[p.id].wins).length;
+  // Points don't compare between game types, so with All picked the records are from the type played most.
+  const rv = ver === "all" ? [...kinds].sort((a, b) => S.view.stats[b].n - S.view.stats[a].n)[0] : ver, rec = S.view.stats[rv].rec;
+  const few = p => st[p.id].games < F7.MIN_GAMES, pc = (p, v, u = "%") => { const t = v == null ? "–" : num(v) + u; return few(p) ? [t] : t; };
+  const rows = ps.slice(0, TVROWS).map(p => { const s = st[p.id]; return { id: p.id, rk: rk(p), v: [s.wins, pc(p, s.winPct), pc(p, s.beatPct), ...(ver === "all" ? [] : [pc(p, s.avg, ""), pc(p, s.bustPct)]), s.games] }; });
+  const notes = [plural(k.n, "finished game"), ps.length > TVROWS && `top ${TVROWS} of ${ps.length} players`, ps.some(few) && `faded until ${F7.MIN_GAMES} games`].filter(Boolean).join(" · ");
+  const rt = recTiles(rec, ["bigRound", "bigGame", "streak", "comeback", "fewest", "bustiest", "mostF7"]);
+  const title = leadTitle(ps, st, 32), long = title.length > 26;
+  return `<div class="tvst all" style="--room:${37 - (kinds.length > 1 ? 4.8 : 0) - (long ? 1.8 : 0)}"><section class="board"><div class="bhead"><h2${long ? ` class="long"` : ""}>${title}</h2><p>${notes}</p></div>${verSeg()}
+    ${tvTable("All time", ["Wins", "Win rate", "Opponents beaten", ...(ver === "all" ? [] : ["Average round", "Bust rate"]), "Games"], rows)}</section>
+  <div class="tvside"><h2>Records${kinds.length > 1 ? ` · ${VER[rv]}` : ""}</h2>${tiles(rt.slice(0, 4))}${tvFoot(rt.slice(4))}</div></div>`;
+}
+const tvTab = (id, sub, on, t) => `<a id="${id}" href="${esc(GUEST.base)}/${sub}"${on ? ` aria-current="page"` : ""}>${t}</a>`;
+const tvView = () => `<div class="tvs"><div class="tvbar"><h1 class="logo">FLIP 7</h1><nav class="tvtog" aria-label="What to show">${tvTab("tvn", "tv", ui.tab === "tv", "Tonight")}${tvTab("tva", "tv-all", ui.tab === "tvall", "All time")}</nav>
+  <div class="tvx">${document.fullscreenEnabled ? `<button data-act="full">Full screen</button>` : ""}<a href="${esc(GUEST.base)}/">Close TV view</a></div></div>${ui.tab === "tvall" ? tvAll() : tvTonight()}</div>`;
+// A TV left on all night shouldn't go to sleep, and nobody wants a mouse pointer sitting on the scores.
+let awake = null, idleT;
+async function stayAwake() {
+  if (ui.tv && !document.hidden) { if (!awake || awake.released) try { awake = await navigator.wakeLock.request("screen"); } catch { } }
+  else if (awake) { awake.release().catch(() => { }); awake = null; }
+}
+function stir() { document.body.classList.remove("idle"); clearTimeout(idleT); idleT = setTimeout(() => document.body.classList.toggle("idle", !!ui.tv), 5000); }
+function tvKeys(ev) {
+  if (!ui.tv || ev.ctrlKey || ev.metaKey || ev.altKey || !["ArrowLeft", "ArrowRight"].includes(ev.key)) return false;
+  ev.preventDefault(); location.hash = `${GUEST.base}/${ev.key === "ArrowLeft" ? "tv" : "tv-all"}`; return true;
+}
 
 const still = () => matchMedia("(prefers-reduced-motion:reduce)").matches;
 // What happened between two copies of the night, in the order it was scored.
@@ -1349,11 +1443,11 @@ function nextShout() {
 // Cards thrown across the screen: seven for a Flip 7, a deck's worth for a win.
 function burst(n) {
   if (still()) return;
-  const box = $("#shout"), W = innerWidth, H = innerHeight;
+  const box = $("#shout"), W = innerWidth, H = innerHeight, big = ui.tv ? Math.min(W / 640, H / 360) : 1;
   for (let i = 0; i < n; i++) {
     const c = document.createElement("i"), v = i % 13;
     c.className = "fly"; c.setAttribute("aria-hidden", "true"); c.textContent = v; c.style.setProperty("--c", NUM[v]); box.append(c);
-    const wide = n < 10, spin = (Math.random() - .5) * 720, x = wide ? (i - 3) * Math.min(60, W / 9) : (Math.random() - .5) * W, y = wide ? -90 + Math.abs(i - 3) * 14 : H * .75;
+    const wide = n < 10, spin = (Math.random() - .5) * 720, x = wide ? (i - 3) * Math.min(60 * big, W / 9) : (Math.random() - .5) * W, y = wide ? (-90 + Math.abs(i - 3) * 14) * big : H * .75;
     const by = wide ? [{ transform: "translate(0,60px) scale(.2)", opacity: 0 }, { transform: `translate(${x}px,${y}px) rotate(${(i - 3) * 9}deg)`, opacity: 1, offset: .3 }, { transform: `translate(${x}px,${y}px) rotate(${(i - 3) * 9}deg)`, opacity: 1, offset: .8 }, { transform: `translate(${x * 2}px,${y - 160}px) rotate(${spin}deg)`, opacity: 0 }]
       : [{ transform: `translate(${x}px,${-H * .7}px)`, opacity: 1 }, { transform: `translate(${x + (Math.random() - .5) * 160}px,${y}px) rotate(${spin}deg)`, opacity: 1 }];
     c.animate(by, { duration: wide ? 2300 : 1800 + Math.random() * 1600, delay: wide ? i * 60 : Math.random() * 900, easing: wide ? "cubic-bezier(.2,.9,.3,1)" : "cubic-bezier(.3,.1,.7,1)", fill: "both" }).onfinish = () => c.remove();
@@ -1380,12 +1474,14 @@ function moveRows(was, hits) {
 function startGuest() {
   document.body.classList.add("guest"); document.title = "Flip 7, live";
   $(".brand span").innerHTML = "Live<br>scoreboard";
-  $("nav").innerHTML = `<a href="${esc(GUEST.base)}/" data-tab="game">Live</a><a href="${esc(GUEST.base)}/stats" data-tab="stats">All time</a>`;
+  $("nav").innerHTML = `<a href="${esc(GUEST.base)}/" data-tab="game">Live</a><a href="${esc(GUEST.base)}/stats" data-tab="stats">All time</a><a href="${esc(GUEST.base)}/tv" data-tab="tv" class="tvnav">TV view</a>`;
   S.store = null; route();
+  for (const t of ["pointermove", "pointerdown", "keydown"]) document.addEventListener(t, stir);
+  document.addEventListener("visibilitychange", stayAwake);
   const net = $("#net"), main = $("#main");
-  main.innerHTML = `<p class="wait">Finding the game…</p>`;
+  main.innerHTML = alone(`<p class="wait">Finding the game…</p>`);
   cloud.watch(GUEST, v => {
-    if (!v) { S.view = null; main.innerHTML = quiet("Nothing here yet", "The scorekeeper's phone hasn't sent anything yet. Leave this open."); return; }
+    if (!v) { S.view = null; main.innerHTML = alone(quiet("Nothing here yet", "The scorekeeper's phone hasn't sent anything yet. Leave this open.")); return; }
     const before = S.view, was = rowsNow();
     S.view = v; S.players = v.players.map(p => ({ ...p, hidden: false })); S.games = v.games; S.settings = { track: v.track };
     const list = before ? news(before, v) : [];
@@ -1393,7 +1489,7 @@ function startGuest() {
     say(list.filter(x => ["f7", "win", "lead", "new"].includes(x.k)));
   }, st => {
     net.innerHTML = st === "off" ? `<p><strong>Lost the connection.</strong> Trying again. Scores may be behind.</p>` : "";
-    if (st === "old") { S.view = null; document.body.classList.add("over"); main.innerHTML = quiet("This code has stopped working", "Codes last until 4 AM. Ask the scorekeeper to show you a new one, then scan it."); }
+    if (st === "old") { S.view = null; document.body.classList.add("over"); main.innerHTML = alone(quiet("This code has stopped working", ui.tv ? "Codes last until 4 AM. Open a new TV link from the scorekeeper's phone." : "Codes last until 4 AM. Ask the scorekeeper to show you a new one, then scan it.")); }
   });
 }
 
