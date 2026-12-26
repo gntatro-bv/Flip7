@@ -702,7 +702,7 @@ const effVer = () => {
   const kinds = kindsNow(), v = (GUEST || ui.tv) && !kinds.includes(ui.ver) ? "all" : ui.ver;
   return v === "all" && kinds.length === 1 ? kinds[0] : v;
 };
-const byWins = st => S.players.filter(p => st[p.id]?.games).sort((a, b) => st[b.id].wins - st[a.id].wins || (st[b.id].winPct ?? 0) - (st[a.id].winPct ?? 0) || a.name.localeCompare(b.name));
+const byWins = (st, all) => S.players.filter(p => (all ? st[p.id] : st[p.id]?.games)).sort((a, b) => st[b.id].wins - st[a.id].wins || (st[b.id].winPct ?? 0) - (st[a.id].winPct ?? 0) || a.name.localeCompare(b.name));
 // Everyone level on the most wins shares the headline, so nobody leads on a tiebreak.
 function leadTitle(ps, st, most = 999) {
   const lead = ps[0], top = lead ? ps.filter(p => st[p.id].wins === st[lead.id].wins) : [];
@@ -1002,7 +1002,7 @@ function shareTogs(at) {
 }
 // A TV opened from a TV link tonight can be switched from here. Each press counts once, so its own buttons still work.
 const tvLinked = () => !!S.cloud && settings().tvUntil > Date.now();
-const tvRow = () => { const at = settings().screen?.v || "tv"; return tvLinked() ? `<div class="tvrow"><span>On the TV</span><div class="seg" role="group" aria-label="Show on the TV">${[["tv", "Tonight"], ["tv-all", "All time"]].map(([v, t]) => `<button data-act="screen" data-v="${v}" aria-pressed="${at === v}">${t}</button>`).join("")}</div></div>` : ""; };
+const tvRow = () => { const at = settings().screen?.v || "tv"; return tvLinked() ? `<div class="tvrow"><span>On the TV</span><div class="seg" role="group" aria-label="Show on the TV">${[["tv", "Tonight"], ["tv-now", "All time", "Playing now"], ["tv-all", "All time", "Everyone"]].map(([v, t, who]) => `<button data-act="screen" data-v="${v}" aria-pressed="${at === v}">${t}${who ? ` <small>${who}</small>` : ""}</button>`).join("")}</div></div>` : ""; };
 const tvSent = q => { putSettings({ tvUntil: q.until, ...(tvLinked() ? {} : { screen: null }) }); if (ui.qr === q) drawCode(); };
 const WHY = { unavailable: "Couldn't reach that project. Check the address and your connection. A free project that hasn't been used for a week is paused: open it in Supabase to wake it up.", badkey: "Supabase didn't accept that key. Copy the publishable key again.", nosetup: "The setup script hasn't been run in that project yet. That's step 2." };
 async function connect() {
@@ -1131,7 +1131,7 @@ function renderSheet(fresh) {
     const off = sh.b && !BR ? "disabled" : "", odd = oddScore(sh, g);
     body = `${odd ? `<p class="odd" role="status">${odd}</p>` : ""}<p class="note">${BR && sh.b ? `Type the minus cards ${you("they", "you")} were hit with.` : "Type the round score. Flip 7 adds the 15."}</p>
     <div class="keys" role="group" aria-label="Score keypad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(k => `<button class="key" data-act="key" data-k="${k}" ${off}>${k}</button>`).join("")}
-      <button class="key small" data-act="kclr" ${off}>Clear</button><button class="key" data-act="key" data-k="0" ${off}>0</button><button class="key small" data-act="kdel" aria-label="Delete last digit" ${off}>Delete</button>
+      <button class="key small" data-act="kclr" ${off}>Clear</button><button class="key" data-act="key" data-k="0" ${off}>0</button><button class="key small kback" data-act="kdel" aria-label="Back, takes off the last number" ${off}><svg viewBox="0 0 26 18" aria-hidden="true"><path d="M9 1.5h14.5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H9L1.7 9z"/><path d="m13 6 6 6m0-6-6 6"/></svg>Back</button>
       ${BR && !sh.b ? `<button class="key small wide" data-act="ksign" aria-pressed="${!!sh.neg}">${sh.neg ? "Make it plus" : "Make it minus (−)"}</button>` : ""}</div>
     <div class="acts"><button class="btn tog" data-act="sbust" aria-pressed="${sh.b}">Bust</button>${frzBtn}<button class="btn tog f7" data-act="sf7" aria-pressed="${sh.f}" ${sh.b ? "disabled" : ""}>Flip 7</button></div>${giveRow}`;
   } else {
@@ -1171,7 +1171,7 @@ function renderSheet(fresh) {
 
 /* ---------- events ---------- */
 // All that a page opened from a code can do: look around, say who's playing, and fill in that one score.
-const LOOK = ["sver", "sortdir", "full", "iam", "iamnot", "watching", "mine"];
+const LOOK = ["sver", "tvwho", "sortdir", "full", "iam", "iamnot", "watching", "mine"];
 const FILL = ["close", "done", "blankbust", "blank0", "scards", "stype", "num", "dupbust", "dupback", "x2", "d2", "l13", "sj1", "mod", "sbust", "sfz", "sf7", "xadd", "xsub", "sclear", "ksign", "give", "key", "kdel", "kclr"];
 document.addEventListener("click", ev => {
   const b = ev.target.closest("[data-act]");
@@ -1229,6 +1229,7 @@ document.addEventListener("click", ev => {
     case "tvopen": if ($("#qr").open) $("#qr").close(); location.hash = "tv"; if (matchMedia("(pointer:coarse)").matches) goFull(); break;
     case "seeall": putSettings({ seeAll: !settings().seeAll }); if (ui.qr) drawCode(); break;
     case "self": putSettings({ self: !settings().self }); if (ui.qr) drawCode(); break;
+    case "tvwho": location.hash = tvHref(b.dataset.v); break;
     case "screen": putSettings({ screen: { v: b.dataset.v, n: Date.now() } }); if (ui.qr) drawCode(); break;
     case "qrsetup": $("#qr").close(); location.hash = "setup"; break;
     // someone who scanned
@@ -1357,6 +1358,9 @@ document.addEventListener("keydown", ev => {
   const b = act && $("#sheet " + act);
   if (b && !b.disabled) { ev.preventDefault(); b.click(); }
 });
+// The all-time screen, for everyone or for whoever is playing. It remembers which.
+const ALLT = ["tv-all", "tv-now"], allT = () => ALLT[+!!ui.now];
+try { ui.now = !!localStorage.getItem(lk("flip7-tvnow")); } catch { }
 function route() {
   // A code scanned (or left) in a page that's already open starts over as the right kind of page.
   if (cloud.readLink(location.hash)?.base !== GUEST?.base) return location.reload();
@@ -1367,7 +1371,8 @@ function route() {
   const y = !who && ui.who && (GUEST || h === "stats") ? ui.statsY || 0 : who ? 0 : null;
   try { ui.who = who && decodeURIComponent(who); } catch { ui.who = null; }
   ui.tab = who ? (GUEST && ui.back !== "stats" ? "game" : "stats") : (GUEST ? h === "stats" : TABS.includes(h)) ? h : "game";
-  ui.tv = h === "tv" || h === "tv-all"; if (ui.tv) ui.tab = h === "tv" ? "tv" : "tvall";
+  ui.tv = h === "tv" || ALLT.includes(h); if (ui.tv) ui.tab = h === "tv" ? "tv" : "tvall";
+  if (ALLT.includes(h)) { ui.now = h === "tv-now"; try { localStorage.setItem(lk("flip7-tvnow"), ui.now ? 1 : ""); } catch { } }
   document.body.classList.toggle("tv", ui.tv); stayAwake(); stir();
   if (!GUEST) S.view = null;
   if (!ui.tv && document.fullscreenElement) document.exitFullscreen().catch(() => { });
@@ -1397,7 +1402,7 @@ function shown() {
   for (const ver of kinds.length > 1 ? ["all", ...kinds] : kinds) {
     const gs = F7.recent(F7.byVersion(done, ver), 0), st = F7.stats(gs, S.players), ids = Object.keys(st).filter(id => st[id].games);
     ids.forEach(id => seen.add(id));
-    stats[ver] = { n: gs.length, st: Object.fromEntries(ids.map(id => [id, st[id]])), h: F7.h2h(gs), rec: F7.records(gs), tr: Object.fromEntries(ids.map(id => [id, F7.trend(gs, id).slice(-40).map(x => [x.avg, x.at])])) };
+    stats[ver] = { n: gs.length, st: Object.fromEntries(ids.map(id => [id, st[id]])), h: F7.h2h(gs), rec: F7.records(gs), now: F7.records(gs, F7.MIN_GAMES, playing(games)), tr: Object.fromEntries(ids.map(id => [id, F7.trend(gs, id).slice(-40).map(x => [x.avg, x.at])])) };
   }
   return { v: 1, night, all: true, mode: settings().mode, live: games.some(g => g.status === "active"), kinds, stats, games, track: settings().track, players: S.players.filter(p => seen.has(p.id)).map(p => ({ id: p.id, name: p.name, seat: seatOf(p.id) })) };
 }
@@ -1412,6 +1417,8 @@ function queueShare() { if (S.cloud && ready()) { clearTimeout(shareT); shareT =
 
 /* ---------- the live scoreboard: what a scanned code opens ---------- */
 const liveGame = v => v?.games.find(g => g.status === "active");
+// Who's at the table: the game being played or, between games, tonight's last one.
+const lastGame = games => games.filter(g => g.status === "done").pop(), playing = games => (liveGame({ games }) || lastGame(games))?.ids || [];
 const link = (id, cls = "") => ui.tv ? (!GUEST && active()?.ids.includes(id) ? `<button class="tvn rowb" data-act="enter" data-p="${esc(id)}">${esc(nm(id))}</button>` : `<span class="tvn">${esc(nm(id))}</span>`) : `<a class="plink ${cls}" href="${playerHref(id)}">${esc(nm(id))}</a>`;
 const tiles = xs => `<div class="tiles">${xs.map(([v, t, sub]) => `<div><b>${v ?? "–"}</b><span>${t}</span>${sub ? `<small>${sub}</small>` : ""}</div>`).join("")}</div>`;
 // Seven different cards in a fan, for when there's nothing to show.
@@ -1566,7 +1573,7 @@ const tvTable = (cap, cols, rows) => `<table class="tvt" style="--n:${rows.lengt
 // Records as tiles: the number, what it's for, whose it is.
 const recTiles = (r, keys) => keys.map(k => r[k] && [k === "bustiest" ? `${r[k].v}%` : num(r[k].v), { bigRound: "Biggest round", bigGame: "Highest game", streak: "Wins in a row", comeback: "Biggest comeback", fewest: "Fewest rounds", bustiest: "Busts most often", mostF7: "Most Flip 7s" }[k], esc(nm(r[k].id)) + ({ fewest: ", to reach 200", mostF7: ", in one game" }[k] || "")]).filter(Boolean);
 function tvTonight() {
-  const g = liveGame(S.view), over = S.view.games.filter(x => x.status === "done"), at = g || over[over.length - 1], d = tonightData();
+  const g = liveGame(S.view), at = g || lastGame(S.view.games), d = tonightData();
   if (!at) return `<div class="tvwait">${quiet("Shuffling…", "The first game of the night shows up here by itself.")}${tvCode()}</div>`;
   let side;
   if (d.ids.length) {
@@ -1581,30 +1588,32 @@ const TVROWS = 14;
 function tvAll() {
   const kinds = kindsNow();
   if (!kinds.length) return `<div class="tvwait">${quiet("No finished games yet", "Everyone's numbers show up here after the first one.")}${tvCode()}</div>`;
-  const ver = effVer(), k = calc(ver), { st } = k, ps = byWins(st), rk = p => 1 + ps.filter(o => st[o.id].wins > st[p.id].wins).length;
+  const here = playing(S.view.games), only = ui.now && here.length ? here : null;
+  // Someone in their first game is still listed, with nothing yet.
+  const ver = effVer(), k = calc(ver), st = only ? Object.fromEntries(only.map(id => [id, k.st[id]?.games ? k.st[id] : { games: 0, wins: 0 }])) : k.st, ps = byWins(st, !!only), rk = p => 1 + ps.filter(o => st[o.id].wins > st[p.id].wins).length;
   // Points don't compare between game types, so with All picked the records are from the type played most.
-  const rv = ver === "all" ? [...kinds].sort((a, b) => S.view.stats[b].n - S.view.stats[a].n)[0] : ver, rec = S.view.stats[rv].rec;
+  const rv = ver === "all" ? [...kinds].sort((a, b) => S.view.stats[b].n - S.view.stats[a].n)[0] : ver, rec = (only && S.view.stats[rv].now) || S.view.stats[rv].rec;
   const few = p => st[p.id].games < F7.MIN_GAMES, pc = (p, v, u = "%") => { const t = v == null ? "–" : num(v) + u; return few(p) ? [t] : t; };
   const rows = ps.slice(0, TVROWS).map(p => { const s = st[p.id]; return { id: p.id, rk: rk(p), v: [s.wins, pc(p, s.winPct), pc(p, s.beatPct), ...(ver === "all" ? [] : [pc(p, s.avg, ""), pc(p, s.bustPct)]), s.games] }; });
-  const notes = [plural(k.n, "finished game"), ps.length > TVROWS && `top ${TVROWS} of ${ps.length} players`, ps.some(few) && `faded until ${F7.MIN_GAMES} games`].filter(Boolean).join(" · ");
+  const notes = [only ? `${plural(only.length, "player")} ${liveGame(S.view) ? "in this game" : "from the last game"}` : ui.now ? "everyone, until a game starts" : plural(k.n, "finished game"), ps.length > TVROWS && `top ${TVROWS} of ${ps.length} players`, ps.some(few) && `faded until ${F7.MIN_GAMES} games`].filter(Boolean).join(" · ");
   const rt = recTiles(rec, ["bigRound", "bigGame", "streak", "comeback", "fewest", "bustiest", "mostF7"]);
-  const title = leadTitle(ps, st, 32), long = title.length > 26;
-  return `<div class="tvst all" style="--room:${37 - (kinds.length > 1 ? 4.8 : 0) - (long ? 1.8 : 0)}"><section class="board"><div class="bhead"><h2${long ? ` class="long"` : ""}>${title}</h2><p>${notes}</p></div>${verSeg()}
+  const title = st[ps[0]?.id]?.wins ? leadTitle(ps, st, 32) : "No wins yet", long = title.length > 26;
+  return `<div class="tvst all" style="--room:${32.2 - (long ? 1.8 : 0)}"><section class="board"><div class="bhead"><h2${long ? ` class="long"` : ""}>${title}</h2><p>${notes}</p></div><div class="tvpick"><div class="seg sver who" role="group" aria-label="Whose numbers">${[["tv-now", "Playing now"], ["tv-all", "Everyone"]].map(([v, t]) => `<button data-act="tvwho" data-v="${v}" aria-pressed="${allT() === v}">${t}</button>`).join("")}</div>${verSeg()}</div>
     ${tvTable("All time", ["Wins", "Win rate", "Opponents beaten", ...(ver === "all" ? [] : ["Average round", "Bust rate"]), "Games"], rows)}</section>
-  <div class="tvside"><h2>Records${kinds.length > 1 ? ` · ${VER[rv]}` : ""}</h2>${tiles(rt.slice(0, 4))}${tvFoot(rt.slice(4))}</div></div>`;
+  <div class="tvside"><h2>${only ? "Their records" : "Records"}${kinds.length > 1 ? ` · ${VER[rv]}` : ""}</h2>${rt.length ? tiles(rt.slice(0, 4)) : `<p class="tvnone">None of them has finished a game${kinds.length > 1 ? " like this" : ""} yet.</p>`}${tvFoot(rt.slice(4))}</div></div>`;
 }
 const tvHref = sub => (GUEST ? `${GUEST.base}/${sub}` : "#" + (sub || "game"));
 const tvTab = (id, sub, on, t) => `<a id="${id}" href="${esc(tvHref(sub))}"${on ? ` aria-current="page"` : ""}>${t}</a>`;
 // On the scorekeeper's own phone the TV screen is worked from as well: save the round, start the next game.
 function tvNext() {
   if (GUEST) return "";
-  const g = active(), over = S.view.games.filter(x => x.status === "done"), last = over[over.length - 1];
+  const g = active(), last = lastGame(S.view.games);
   if (g) return g.ids.every(id => g.draft?.[id]) ? `<button class="tvsave" data-act="save">Save round ${g.rounds.length + 1}</button>` : "";
   return last ? `<button class="tvsave" data-act="rematch" data-g="${esc(last.id)}">Play again</button>` : "";
 }
 function tvView() {
   const all = ui.tab === "tvall" && seesAll(), next = tvNext();
-  return `<div class="tvs"><div class="tvbar"><h1 class="logo">FLIP 7</h1><nav class="tvtog" aria-label="What to show">${tvTab("tvn", "tv", !all, "Tonight")}${seesAll() ? tvTab("tva", "tv-all", all, "All time") : ""}</nav>
+  return `<div class="tvs"><div class="tvbar"><h1 class="logo">FLIP 7</h1><nav class="tvtog" aria-label="What to show">${tvTab("tvn", "tv", !all, "Tonight")}${seesAll() ? tvTab("tva", allT(), all, "All time") : ""}</nav>
   <div class="tvx">${next}${document.fullscreenEnabled && !document.fullscreenElement && !next ? `<button data-act="full">Full screen</button>` : ""}<a href="${esc(tvHref(""))}">Close TV view</a></div></div>${all ? tvAll() : tvTonight()}</div>`;
 }
 // A TV left on all night shouldn't go to sleep, and nobody wants a mouse pointer sitting on the scores.
@@ -1616,7 +1625,7 @@ async function stayAwake() {
 function stir() { document.body.classList.remove("idle"); clearTimeout(idleT); idleT = setTimeout(() => document.body.classList.toggle("idle", !!ui.tv), 5000); }
 function tvKeys(ev) {
   if (!ui.tv || ev.ctrlKey || ev.metaKey || ev.altKey || !["ArrowLeft", "ArrowRight"].includes(ev.key)) return false;
-  ev.preventDefault(); location.hash = tvHref(ev.key === "ArrowLeft" ? "tv" : "tv-all"); return true;
+  ev.preventDefault(); location.hash = tvHref(ev.key === "ArrowLeft" ? "tv" : allT()); return true;
 }
 
 const still = () => matchMedia("(prefers-reduced-motion:reduce)").matches;
@@ -1699,7 +1708,8 @@ function startGuest() {
     // The scorekeeper switched the TV from their phone.
     if (v.screen && v.tv !== false && ui.tv && v.screen.n !== turned) {
       turned = v.screen.n; try { localStorage.setItem(lk("flip7-turned"), turned); } catch { }
-      if (v.screen.v !== (ui.tab === "tvall" ? "tv-all" : "tv")) location.hash = tvHref(v.screen.v === "tv-all" ? "tv-all" : "tv");
+      const to = ALLT.includes(v.screen.v) ? v.screen.v : "tv";
+      if (to !== (ui.tab === "tvall" ? allT() : "tv")) location.hash = tvHref(to);
     }
     if (seesAll() !== had) { had = seesAll(); $("nav").innerHTML = tabs(had); }
     if (v.tv && !GUEST.scan) cloud.scanCode(GUEST.code).then(c => { GUEST.scan = c; render(); });
@@ -1743,7 +1753,7 @@ const HOT = "flip7-hot";
 let hot = null;
 if (!GUEST) {
   try { hot = JSON.parse(sessionStorage.getItem(HOT) || "null"); sessionStorage.removeItem(HOT); } catch { }
-  document.addEventListener("visibilitychange", () => { try { document.hidden ? sessionStorage.setItem(HOT, JSON.stringify({ tab: ui.who ? "player-" + encodeURIComponent(ui.who) : ui.tab === "tvall" ? "tv-all" : ui.tab, ui: Object.fromEntries(KEEP.map(k => [k, ui[k]])), sheet: ui.sheet })) : sessionStorage.removeItem(HOT); } catch { } });
+  document.addEventListener("visibilitychange", () => { try { document.hidden ? sessionStorage.setItem(HOT, JSON.stringify({ tab: ui.who ? "player-" + encodeURIComponent(ui.who) : ui.tab === "tvall" ? allT() : ui.tab, ui: Object.fromEntries(KEEP.map(k => [k, ui[k]])), sheet: ui.sheet })) : sessionStorage.removeItem(HOT); } catch { } });
   if (location.protocol === "https:") navigator.serviceWorker?.register("sw.js").catch(() => { });
 }
 start(hot);

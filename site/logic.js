@@ -170,15 +170,17 @@
 
   // Each record names one holder; a tie goes to whoever set it first.
   // min: finished games a player needs for "busts most often" (0 when the minimum is switched off).
-  function records(games, min = MIN_GAMES) {
-    const gs = chrono(games.filter(counts));
-    const best = (cur, id, v, extra) => (v > (cur?.v ?? -Infinity) ? { id, v, ...extra } : cur);
+  // With `only`, the best each of those players has done, in games with anyone.
+  function records(games, min = MIN_GAMES, only = null) {
+    const gs = chrono(games.filter(counts)), ok = id => !only || only.includes(id);
+    const best = (cur, id, v, extra) => (ok(id) && v > (cur?.v ?? -Infinity) ? { id, v, ...extra } : cur);
     let bigRound = null, bigGame = null, mostF7 = null, streak = null, bustiest = null, fewest = null, comeback = null;
     const run = {}, rounds = {}, busts = {}, played = {};
     for (const g of gs) {
       const t = totals(g), w = winnersOf(g);
       // Fewest rounds: a race run to 200.
-      if (+g.target === 200 && w.length && (!fewest || g.rounds.length < fewest.v)) fewest = { id: w[0], v: g.rounds.length, gid: g.id, at: g.created };
+      const w0 = w.find(ok);
+      if (+g.target === 200 && w0 && (!fewest || g.rounds.length < fewest.v)) fewest = { id: w0, v: g.rounds.length, gid: g.id, at: g.created };
       // Comeback: the furthest a winner was behind the leader after any round.
       for (const id of w) {
         const tot = Object.fromEntries(g.ids.map(x => [x, 0]));

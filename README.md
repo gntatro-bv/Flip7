@@ -24,7 +24,7 @@ Free Supabase projects pause after about a week without use. Open the project in
 
 **From a computer.** Choose **Send a TV link**, open it in Chrome on the computer and cast that tab. The scorekeeper's phone stays free. The same link works in a TV's own browser, on a laptop plugged into the TV, or on a spare phone or tablet you cast.
 
-There are two views, **Tonight** and **All time**, and it stays on one until you change it. Use the buttons at the top or the left and right arrow keys. Once you've sent a TV link, there's also a switch on the scorekeeper's Game screen that turns the TV within a few seconds. It updates by itself, keeps the screen awake where the browser allows it, and shows a code for people to scan. Like the codes, a TV link stops at 4 AM.
+There are two views, **Tonight** and **All time**, and it stays on one until you change it. Use the buttons at the top or the left and right arrow keys. All time can show **Playing now**, which is only the players in the current game (or, between games, the last one), or **Everyone**. Once you've sent a TV link, there's also a switch on the scorekeeper's Game screen that turns the TV within a few seconds. It updates by itself, keeps the screen awake where the browser allows it, and shows a code for people to scan. Like the codes, a TV link stops at 4 AM.
 
 ## Letting people enter their own score
 

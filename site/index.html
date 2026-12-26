@@ -292,7 +292,8 @@ a.btn{color:inherit;text-decoration:none}.lb.one{grid-template-columns:minmax(0,
 .steps3 li::before{content:counter(s);position:absolute;left:0;top:-2px;width:32px;height:32px;border-radius:9px;background:var(--yellow);color:#1b2340;font:400 20px/32px 'Lilita One',sans-serif;text-align:center}
 .steps3 span{color:var(--soft);font-size:15px}.steps3 .odd{color:var(--ink);margin:0}
 #qrb{margin-left:auto;width:48px;height:48px;border-radius:12px;background:#fff;color:#0b2f39;display:grid;place-items:center;flex:none}
-.tvrow{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 16px;font-weight:700}.btn+.tvrow,.row+.tvrow{margin:14px 0 8px}
+.kback{display:flex;align-items:center;justify-content:center;gap:8px}.kback svg{width:26px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.tvrow{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;margin:0 0 16px;font-weight:700}.btn+.tvrow,.row+.tvrow{margin:14px 0 8px}.tvrow .seg button{padding:6px 12px;line-height:1.15;white-space:nowrap}.tvrow small{display:block;font-size:13px;font-weight:600;margin-top:2px;white-space:nowrap}
 dialog .row+.tracks,.tracks+.row,.tracks+.alert{margin-top:16px}
 /* A phone on its side: the whole score sheet on one screen, nothing to scroll. */
 @media (max-height:500px) and (min-aspect-ratio:3/2){
@@ -415,7 +416,7 @@ dialog::backdrop{background:#0b1c22cc}
 .tvt tbody tr>.few{color:#8fb0b3}
 .tv .all{grid-template-columns:minmax(0,1.45fr) minmax(0,1fr)}.tv .all .tvt{--h:min(calc(var(--u)*4.4),calc(var(--u)*var(--room)/var(--n)))}
 .tv .all .tvt tbody tr>*{font-size:min(calc(var(--h)*.58),calc(var(--u)*2.1))}.tv .all .tvt tbody td:nth-child(3){font-size:min(calc(var(--h)*.76),calc(var(--u)*3))}.tv .all .tvt tbody th{width:38%}
-.tv .sver{margin:0 0 calc(var(--u)*.8);align-self:start}.tv .sver button{font-size:calc(var(--u)*1.4);min-height:0;line-height:1.2;padding:calc(var(--u)*.95) calc(var(--u)*1.2)}
+.tvpick{display:flex;flex-wrap:wrap;gap:calc(var(--u)*1);margin:0 0 calc(var(--u)*.8)}.tvnone{flex:1;margin:0;font-size:calc(var(--u)*2)}.tv .sver{margin:0;width:auto;flex:1 1 auto}.tv .who{flex:0 0 auto}.tv .who button{white-space:nowrap;flex:0 0 auto}.tv .sver button{font-size:calc(var(--u)*1.4);min-height:0;line-height:1.2;padding:calc(var(--u)*.95) calc(var(--u)*1.2)}
 .tv .tiles{grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:minmax(0,1fr);gap:calc(var(--u)*.8);margin:0;flex:1 1 0;min-height:0}
 .tv .tiles div:last-child:nth-child(odd){grid-column:1/-1}.tv .tiles div{background:#0f4552;border:0;border-radius:calc(var(--u)*1);padding:calc(var(--u)*.5) calc(var(--u)*1);align-content:center;overflow:hidden}
 .tv .tiles b{font-size:calc(var(--u)*4.4);color:var(--yellow)}.tv .tiles span{font-size:calc(var(--u)*1.5);line-height:1.15}.tv .tiles small{font-size:calc(var(--u)*1.5);line-height:1.2;min-height:1.2em;color:#d6e6e6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

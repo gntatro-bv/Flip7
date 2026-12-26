@@ -200,6 +200,12 @@ t("records: fewest rounds to 200 and biggest comeback", () => {
   deq([r.comeback.id, r.comeback.v, r.comeback.gid], ["b", 120, "g1"]);
   const e = F7.records([G("g", 1, [R(210, 0)])]);
   assert.equal(e.comeback, null, "never behind is no comeback");
+  // Only some of the players: their own best, in the same games.
+  const b = F7.records(gs, 0, ["b"]);
+  for (const x of Object.values(b)) assert.ok(!x || x.id === "b");
+  deq([b.comeback.v, b.comeback.gid], [120, "g1"]);
+  assert.deepEqual(F7.records(gs, 0, ["a", "b"]), F7.records(gs, 0));
+  assert.ok(Object.values(F7.records(gs, 0, ["nobody"])).every(x => x === null));
 });
 t("nightOf: a game night runs until 4 AM", () => {
   const at = (d, h, m = 0) => new Date(2026, 11, d, h, m).getTime();
